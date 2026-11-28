@@ -59,6 +59,12 @@ public sealed class AgentGuiConfig
     [JsonPropertyName("control_url")]
     public string ControlUrl { get; set; } = "https://clideos.us";
 
+    [JsonPropertyName("client_cert_pfx_path")]
+    public string ClientCertPfxPath { get; set; } = "";
+
+    [JsonPropertyName("client_cert_password")]
+    public string ClientCertPassword { get; set; } = "";
+
     [JsonPropertyName("device_id")]
     public string DeviceId { get; set; } = Environment.MachineName.ToLowerInvariant();
 

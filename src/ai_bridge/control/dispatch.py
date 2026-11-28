@@ -96,9 +96,9 @@ def _start_screen_relay_from_task(a: dict) -> dict:
 
     return screen_relay.start_relay_session(
         str(a["session_id"]),
-        fps=int(a.get("fps", 30)),
-        scale=float(a.get("scale", 0.85)),
-        bitrate_kbps=int(a.get("bitrate_kbps", 3500)),
+        fps=int(a.get("fps", 60)),
+        scale=float(a.get("scale", 1.0)),
+        bitrate_kbps=int(a.get("bitrate_kbps", 4500)),
         monitor_index=int(a.get("monitor_index") or 0),
         control_url=str(ctx["control_url"]),
         device_token=str(ctx["device_token"]),

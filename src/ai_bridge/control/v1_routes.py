@@ -272,6 +272,14 @@ class UpdateSessionModeV1In(BaseModel):
     human_takeover_active: bool | None = None
 
 
+class LiveVisionStartIn(BaseModel):
+    instruction: str = Field(
+        default="Continuously inspect this computer screen. Report only meaningful changes, errors, alerts, or requested task progress. Do not infer or expose secrets.",
+        min_length=1,
+        max_length=4000,
+    )
+
+
 def attach_v1_routes(
     app: FastAPI,
     conn,
@@ -412,6 +420,7 @@ def attach_v1_routes(
         agent_channel.publish_nsl1_binary(session_id, data, target_role=target_role, is_keyframe=is_keyframe)
 
     def _emit_binary_from_thread(session_id: str, data: bytes) -> None:
+        _publish_live_vision_frame(session_id, data)
         is_video, is_keyframe = _inspect_nsl1_video_flags(data)
         if is_video and is_keyframe:
             ws_latest_idr[session_id] = data
@@ -425,6 +434,31 @@ def attach_v1_routes(
             asyncio.run_coroutine_threadsafe(_deliver_local_binary(session_id, data, target_role="viewer"), loop)
         except Exception:
             pass
+
+    def _emit_json_from_thread(session_id: str, event: dict[str, Any]) -> None:
+        tagged = {**event, "_target_role": "viewer"}
+        agent_channel.publish_webrtc_event(session_id, tagged)
+        loop = ws_event_loop.get("loop") or getattr(agent_channel, "_loop", None)
+        if loop is None:
+            return
+        try:
+            import asyncio
+
+            asyncio.run_coroutine_threadsafe(_deliver_local_ws(session_id, tagged), loop)
+        except Exception:
+            pass
+
+    def _publish_live_vision_frame(session_id: str, data: bytes) -> None:
+        try:
+            from .. import screen_relay as screen_relay_mod
+            from . import live_vision
+
+            frame = screen_relay_mod.decode_nsl1_frame(data)
+            if frame.msg_type == screen_relay_mod.NSL1_MSG_VIDEO:
+                live_vision.publish_h264_frame(session_id, frame.payload)
+        except Exception:
+            # Analysis is an optional consumer; malformed input must not break screen relay.
+            return
 
     agent_channel.register_webrtc_fanout_handler(_deliver_local_ws)
     agent_channel.register_nsl1_binary_handler(_deliver_local_binary)
@@ -913,6 +947,7 @@ def attach_v1_routes(
                         bitrate_kbps=bitrate_kbps,
                         monitor_index=int(body.monitor_index or 0),
                         on_binary_frame=lambda b, _sid=session_id: _emit_binary_from_thread(_sid, b),
+                        on_json_event=lambda ev, _sid=session_id: _emit_json_from_thread(_sid, ev),
                     )
                     sess["status"] = "streaming"
                 else:
@@ -990,6 +1025,85 @@ def attach_v1_routes(
                 require_row_tenant(dev_row, x_admin_token, x_session_token, authorization)
         return format_session_v1(sess)
 
+    @app.post("/api/v1/sessions/{session_id}/live-vision")
+    def v1_start_live_vision(
+        session_id: str,
+        body: LiveVisionStartIn,
+        x_admin_token: str | None = Header(default=None),
+        x_session_token: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ):
+        actor, _role = auth_context(x_admin_token, x_session_token, authorization)
+        require_role("operator", x_admin_token, x_session_token, authorization)
+        sess = load_webrtc_session_db(conn, app.state, session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Screen session not found.")
+        device_id = str(sess.get("device_id") or "local")
+        if device_id != "local" and require_row_tenant is not None:
+            dev_row = conn.execute("SELECT tenant FROM devices WHERE id=?", (device_id,)).fetchone()
+            if dev_row is not None:
+                require_row_tenant(dev_row, x_admin_token, x_session_token, authorization)
+        if str(sess.get("transport") or "") != "screen_relay":
+            raise HTTPException(
+                status_code=409,
+                detail="Live model analysis currently requires a screen_relay session (H.264/NSL1).",
+            )
+        row = conn.execute("SELECT value FROM settings WHERE key='ai_gemini_key'").fetchone()
+        api_key = (str(row["value"]) if row and row["value"] else "") or os.environ.get("AI_BRIDGE_GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")
+        if not api_key:
+            raise HTTPException(status_code=409, detail="Connect a Gemini API key in AI providers before starting live screen analysis.")
+        from . import live_vision
+
+        try:
+            result = live_vision.start(session_id, api_key, body.instruction)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        audit(actor, device_id, "start_live_screen_analysis", {"session_id": session_id, "provider": "gemini"}, "allowed")
+        return result
+
+    @app.get("/api/v1/sessions/{session_id}/live-vision")
+    def v1_get_live_vision(
+        session_id: str,
+        x_admin_token: str | None = Header(default=None),
+        x_session_token: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ):
+        require_role("viewer", x_admin_token, x_session_token, authorization)
+        sess = load_webrtc_session_db(conn, app.state, session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Screen session not found.")
+        device_id = str(sess.get("device_id") or "")
+        if device_id and device_id != "local" and require_row_tenant is not None:
+            dev_row = conn.execute("SELECT tenant FROM devices WHERE id=?", (device_id,)).fetchone()
+            if dev_row is not None:
+                require_row_tenant(dev_row, x_admin_token, x_session_token, authorization)
+        from . import live_vision
+
+        return live_vision.status(session_id)
+
+    @app.delete("/api/v1/sessions/{session_id}/live-vision")
+    def v1_stop_live_vision(
+        session_id: str,
+        x_admin_token: str | None = Header(default=None),
+        x_session_token: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ):
+        actor, _role = auth_context(x_admin_token, x_session_token, authorization)
+        require_role("operator", x_admin_token, x_session_token, authorization)
+        sess = load_webrtc_session_db(conn, app.state, session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Screen session not found.")
+        device_id = str(sess.get("device_id") or "")
+        if device_id and device_id != "local" and require_row_tenant is not None:
+            dev_row = conn.execute("SELECT tenant FROM devices WHERE id=?", (device_id,)).fetchone()
+            if dev_row is not None:
+                require_row_tenant(dev_row, x_admin_token, x_session_token, authorization)
+        from . import live_vision
+
+        result = live_vision.stop(session_id)
+        audit(actor, str(sess.get("device_id") or "local"), "stop_live_screen_analysis", {"session_id": session_id}, "allowed")
+        return result
+
     @app.post("/api/v1/sessions/{session_id}/mode")
     @app.patch("/api/v1/sessions/{session_id}/mode")
     async def v1_update_session_mode(
@@ -1054,17 +1168,29 @@ def attach_v1_routes(
         req_mon = body.get("monitor_index")
         video = sess.setdefault("video", {})
         if req_kbps is not None:
-            video["bitrate_kbps"] = max(500, min(20000, int(req_kbps)))
+            video["bitrate_kbps"] = max(500, min(40000, int(req_kbps)))
         if req_fps is not None:
-            video["fps"] = max(10, min(60, int(req_fps)))
+            video["fps"] = max(10, min(120, int(req_fps)))
         if req_mon is not None:
             video["monitor_index"] = int(req_mon)
         save_webrtc_session_db(conn, app.state, sess)
+        try:
+            from .. import screen_relay as screen_relay_mod
+
+            local_relay = screen_relay_mod.get_relay_session(session_id)
+            if local_relay is not None:
+                local_relay.update_quality(
+                    fps=video.get("fps"),
+                    bitrate_kbps=video.get("bitrate_kbps"),
+                    monitor_index=video.get("monitor_index"),
+                )
+        except Exception:
+            pass
         await _broadcast_ws(session_id, {"type": "quality_updated", "video": video})
         return {"ok": True, "session_id": session_id, "video": video}
 
     @app.post("/api/v1/sessions/{session_id}/clipboard")
-    def v1_session_clipboard(
+    async def v1_session_clipboard(
         session_id: str,
         body: dict = Body(default={}),
         x_admin_token: str | None = Header(default=None),
@@ -1079,20 +1205,34 @@ def attach_v1_routes(
         if owner and actor != "admin-token" and owner != actor:
             require_role("admin", x_admin_token, x_session_token, authorization)
         perms = sess.get("permissions") or {}
-        if not perms.get("clipboard_sync", False):
-            raise HTTPException(status_code=403, detail="Clipboard synchronization is disabled for this session.")
         action = str(body.get("action") or "get").lower()
+        if action != "get" and not perms.get("clipboard_sync", False):
+            raise HTTPException(status_code=403, detail="Clipboard synchronization is disabled for this session.")
         from . import plane_state as _ps
 
         if action != "get" and _ps.is_emergency_stop(conn, app.state):
             raise HTTPException(status_code=403, detail="Emergency stop is active; clipboard write denied.")
+        from .. import screen_relay as screen_relay_mod
         from .. import tools
 
+        local_relay = screen_relay_mod.get_relay_session(session_id)
+        dev_id = str(sess.get("device_id") or "local")
         if action == "get":
+            if local_relay is not None:
+                return {"ok": True, "action": "get", "text": local_relay.get_clipboard_text()}
+            if dev_id != "local":
+                await _broadcast_ws(session_id, {"type": "clipboard_get", "_target_role": "agent"})
+                return {"ok": True, "action": "get", "queued": True, "text": ""}
             res = tools.get_clipboard()
             return {"ok": True, "action": "get", "text": res.get("text", "")}
-        text = str(body.get("text") or "")
-        res = tools.set_clipboard(text=text, paste=bool(body.get("paste", False)), approval_granted=True)
+        text = str(body.get("text") or "")[:65536]
+        if local_relay is not None:
+            local_relay.set_clipboard_text(text)
+            return {"ok": True, "action": "set", "length": len(text)}
+        if dev_id != "local":
+            await _broadcast_ws(session_id, {"type": "clipboard_set", "text": text, "_target_role": "agent"})
+            return {"ok": True, "action": "set", "length": len(text), "relayed": True}
+        tools.set_clipboard(text=text, paste=bool(body.get("paste", False)), approval_granted=True)
         return {"ok": True, "action": "set", "length": len(text)}
 
     @app.post("/api/v1/sessions/{session_id}/terminate")
@@ -1112,6 +1252,12 @@ def attach_v1_routes(
         sess["status"] = "ended"
         save_webrtc_session_db(conn, app.state, sess)
         device_id = str(sess.get("device_id") or "local")
+        try:
+            from . import live_vision
+
+            live_vision.stop(session_id)
+        except Exception:
+            pass
         set_device_human_takeover(device_id, False, actor=actor, session_id=session_id, conn=conn)
         webrtc_stream.stop_stream(session_id)
         try:
@@ -1202,6 +1348,7 @@ def attach_v1_routes(
                         bitrate_kbps=bitrate_kbps,
                         monitor_index=monitor_index,
                         on_binary_frame=lambda b, _sid=session_id: _emit_binary_from_thread(_sid, b),
+                        on_json_event=lambda ev, _sid=session_id: _emit_json_from_thread(_sid, ev),
                     )
                     sess["status"] = "streaming"
                 except Exception as exc:
@@ -1465,6 +1612,7 @@ def attach_v1_routes(
                     if ws_role == "agent":
                         # Downstream agent -> viewers NSL1 video/cursor/clipboard broadcast across all workers
                         if len(data) >= screen_relay_mod.NSL1_HEADER_SIZE and data[:4] == screen_relay_mod.NSL1_MAGIC:
+                            _publish_live_vision_frame(session_id, data)
                             await _broadcast_binary(session_id, data, target_role="viewer")
                         continue
 
@@ -1558,7 +1706,29 @@ def attach_v1_routes(
                         local_relay.switch_monitor(req_idx)
                         await websocket.send_json({"type": "monitor_switched", "ok": True, "monitor_index": req_idx})
                     else:
-                        await _broadcast_ws(session_id, {"type": "switch_monitor", "monitor_index": req_idx})
+                        await _broadcast_ws(session_id, {"type": "switch_monitor", "monitor_index": req_idx, "_target_role": "agent"})
+                elif mtype in ("audio_pcm", "audio_status", "clipboard_updated", "monitor_switched") and ws_role == "agent":
+                    await _broadcast_ws(session_id, {**msg, "_target_role": "viewer"})
+                elif mtype == "clipboard_get" and ws_role == "viewer":
+                    local_relay = screen_relay_mod.get_relay_session(session_id)
+                    if local_relay is not None:
+                        await websocket.send_json({"type": "clipboard_updated", "text": local_relay.get_clipboard_text()})
+                    else:
+                        await _broadcast_ws(session_id, {"type": "clipboard_get", "_target_role": "agent"})
+                elif mtype == "clipboard_set" and ws_role == "viewer":
+                    perms_now = sess.get("permissions") or {}
+                    mode_now = str(sess.get("mode") or "view_only").lower()
+                    if _ps.is_emergency_stop(conn, app.state):
+                        await websocket.send_json({"type": "input_denied", "reason": "emergency_stop_active"})
+                    elif mode_now == "view_only" or not perms_now.get("clipboard_sync", False):
+                        await websocket.send_json({"type": "input_denied", "reason": "clipboard_sync_disabled"})
+                    else:
+                        text_val = str(msg.get("text") or "")[:65536]
+                        local_relay = screen_relay_mod.get_relay_session(session_id)
+                        if local_relay is not None:
+                            local_relay.set_clipboard_text(text_val)
+                        else:
+                            await _broadcast_ws(session_id, {"type": "clipboard_set", "text": text_val, "_target_role": "agent"})
                 elif mtype == "request_keyframe":
                     local_relay = screen_relay_mod.get_relay_session(session_id)
                     if local_relay is not None:

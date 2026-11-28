@@ -783,6 +783,35 @@ def _admin_token() -> str:
     return token
 
 
+def _control_api_request(method: str, path: str, *, payload: dict | None = None) -> dict:
+    """Call an authenticated control-plane API endpoint."""
+    import httpx
+    try:
+        response = httpx.request(
+            method,
+            f"{CONTROL_URL}{path}",
+            headers={"X-Admin-Token": _admin_token()},
+            json=payload,
+            timeout=20.0,
+        )
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPStatusError as exc:
+        try:
+            detail = exc.response.json().get("detail", exc.response.text)
+        except Exception:
+            detail = exc.response.text
+        raise RuntimeError(f"Control-plane request failed: {detail}") from exc
+
+
+def _live_vision_request(method: str, session_id: str, *, instruction: str | None = None) -> dict:
+    """Call authenticated live-vision endpoints for one screen session."""
+    from urllib.parse import quote
+
+    path = f"/api/v1/sessions/{quote(session_id, safe='')}/live-vision"
+    return _control_api_request(method, path, payload={"instruction": instruction} if instruction is not None else None)
+
+
 def _resolve_device_record(target: str | None) -> dict | None:
     """Resolve a target device identifier (id, friendly name, hostname)
     to the device record dict, or None if target is empty/'local'."""
@@ -1410,6 +1439,59 @@ def view_live_screen(
     else:
         res = capture_desktop_frame(scale=scale, quality=quality, device=device)
     return _to_vision_content(res)
+
+
+@mcp.tool()
+@_gated
+def start_live_screen_analysis(
+    device_id: str,
+    instruction: str = "Continuously inspect this computer screen. Report meaningful changes, errors, alerts, or task progress. Do not infer or expose secrets.",
+) -> dict:
+    """Open a view-only screen-relay session and attach a Gemini Live model to continuously analyze it.
+    Screen frames are sent to Google's Gemini Live API. Requires a Gemini API key and an enrolled online device.
+    device_id: Enrolled device ID (use 'local' for the control-plane host).
+    instruction: Analysis instructions for the managed Gemini session."""
+    _consume_local_approval("start_live_screen_analysis")
+    screen = _control_api_request("POST", "/api/v1/sessions", payload={
+        "device_id": device_id,
+        "mode": "view_only",
+        "transport": "screen_relay",
+        "fps": 30,
+        "scale": 0.85,
+    })
+    session_id = str(screen.get("session_id") or "")
+    if not session_id:
+        raise RuntimeError("Control plane created a screen session without returning its session_id.")
+    try:
+        analysis = _live_vision_request("POST", session_id, instruction=instruction)
+    except Exception:
+        try:
+            from urllib.parse import quote
+
+            _control_api_request("POST", f"/api/v1/sessions/{quote(session_id, safe='')}/terminate")
+        except Exception:
+            pass
+        raise
+    return {"session": screen, "analysis": analysis}
+
+
+@mcp.tool()
+@_gated
+def get_live_screen_analysis(session_id: str) -> dict:
+    """Get the latest status and model observations from a managed live screen analysis session."""
+    return _live_vision_request("GET", session_id)
+
+
+@mcp.tool()
+@_gated
+def stop_live_screen_analysis(session_id: str) -> dict:
+    """Stop Gemini Live analysis and terminate its view-only screen-relay session."""
+    _consume_local_approval("stop_live_screen_analysis")
+    result = _live_vision_request("DELETE", session_id)
+    from urllib.parse import quote
+
+    _control_api_request("POST", f"/api/v1/sessions/{quote(session_id, safe='')}/terminate")
+    return result
 
 
 @mcp.tool()

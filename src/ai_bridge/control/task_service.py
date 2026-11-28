@@ -321,9 +321,11 @@ def create_task(
         eff_policy = _load_stored_effective_policy(conn, row)
     policy = policy_from_plane_dict(eff_policy)
 
-    if preauthorized_stream and human_initiated and tool_name in _PREAUTHORIZED_STREAM_TOOLS:
-        # WebRTC session creation/termination already enforced role, tenant,
-        # platform gate, and view-only/control session permissions.
+    is_preauth_stream = bool(preauthorized_stream and human_initiated and tool_name in _PREAUTHORIZED_STREAM_TOOLS)
+    if is_preauth_stream:
+        # WebRTC / screen_relay session creation/termination already enforced role,
+        # tenant, platform gate, and view-only/control session permissions.
+        args["_preauthorized_stream"] = True
         needs_approval = False
     else:
         decision = decide(policy, tool_name, approval_granted=False, is_admin=False)
@@ -450,6 +452,25 @@ def create_task(
                 ),
             )
             status = "needs_approval"
+        elif is_preauth_stream and approval_id is None:
+            approval_id = uuid.uuid4().hex[:12]
+            policy_row = conn.execute("SELECT MAX(version) AS version FROM policies").fetchone()
+            policy_version = _row_get(policy_row, "version") or 0
+            conn.execute(
+                "INSERT INTO approvals (id, task_id, tool, reason, status, decided_by, decided_at, tenant, created_at, expires_at, policy_version) VALUES (?,?,?,?,'approved',?,?,?,?,?,?)",
+                (
+                    approval_id,
+                    task_id,
+                    tool_name,
+                    "Preauthorized operator desktop stream lifecycle",
+                    actor,
+                    now_ts,
+                    tenant,
+                    now_ts,
+                    now_ts + 3600,
+                    policy_version,
+                ),
+            )
         try:
             conn.execute(
                 "INSERT INTO tasks (id, device_id, tenant, tool, args_json, tier, status, approval_id, created_at, updated_at, handoff_id, parent_task_id, max_attempts, trace_id)"

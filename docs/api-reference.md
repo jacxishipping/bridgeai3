@@ -308,6 +308,9 @@ beyond the approver.
 | POST | `/api/v1/sessions/{session_id}/clipboard` | Bearer, Admin, Session | v1_session_clipboard |
 | POST | `/api/v1/sessions/{session_id}/failover` | Bearer, Admin, Session | v1_failover_session_transport |
 | POST | `/api/v1/sessions/{session_id}/ice` | Bearer, Admin, mTLS, Device, Session | v1_post_ice |
+| DELETE | `/api/v1/sessions/{session_id}/live-vision` | Bearer, Admin, Session | v1_stop_live_vision |
+| GET | `/api/v1/sessions/{session_id}/live-vision` | Bearer, Admin, Session | v1_get_live_vision |
+| POST | `/api/v1/sessions/{session_id}/live-vision` | Bearer, Admin, Session | v1_start_live_vision |
 | PATCH | `/api/v1/sessions/{session_id}/mode` | Bearer, Admin, Session | v1_update_session_mode |
 | POST | `/api/v1/sessions/{session_id}/mode` | Bearer, Admin, Session | v1_update_session_mode |
 | POST | `/api/v1/sessions/{session_id}/offer` | Bearer, Admin, mTLS, Device, Session | v1_post_offer |
@@ -422,7 +425,7 @@ beyond the approver.
 | POST | `/api/supervisor/recover` | Admin, Session | supervisor_recover_api |
 | GET | `/api/traces/{trace_id}` | Admin, Session | get_trace_timeline |
 
-*262 (method, path) pairs listed — generated from the live app; see the note at the top of this file.*
+*265 (method, path) pairs listed — generated from the live app; see the note at the top of this file.*
 <!-- END GENERATED ROUTES -->
 
 ## Mounted surfaces (combined app)

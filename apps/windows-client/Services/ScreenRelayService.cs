@@ -131,6 +131,9 @@ public static class ScreenRelayService
         public string SessionId { get; init; } = "";
         public CancellationTokenSource Cts { get; } = new();
         public volatile int MonitorIndex;
+        public volatile int TargetFps = 60;
+        public volatile int TargetBitrateKbps = 4500;
+        public volatile int ReloadNativeEngine;
         public volatile int ForceKeyframe = 1;
         public long LastAckSeq;
         public long LastViewerAckTicks;
@@ -482,6 +485,8 @@ public static class ScreenRelayService
         {
             SessionId = sessionId,
             MonitorIndex = Math.Max(0, monitorIndex),
+            TargetFps = effFps,
+            TargetBitrateKbps = effKbps,
             Backend = preferNativeEngine ? "relay_engine" : "cpp_mf_h264_nsl1",
         };
         ActiveSessions[sessionId] = session;
@@ -572,7 +577,9 @@ public static class ScreenRelayService
         string? binaryPath,
         int fps,
         int bitrateKbps,
-        CancellationToken ct)
+        int monitorIndex,
+        CancellationToken ct,
+        bool includeOutputArg = true)
     {
         if (string.IsNullOrWhiteSpace(binaryPath) || !File.Exists(binaryPath))
         {
@@ -616,6 +623,11 @@ public static class ScreenRelayService
         psi.ArgumentList.Add(tokenFile);
         psi.ArgumentList.Add("--viewer-dir");
         psi.ArgumentList.Add(viewerDir);
+        if (includeOutputArg && monitorIndex > 0)
+        {
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(monitorIndex.ToString());
+        }
 
         Process? proc = null;
         try
@@ -680,13 +692,18 @@ public static class ScreenRelayService
         return new Uri($"{wsBase}/api/v1/ws/sessions/{Uri.EscapeDataString(sessionId)}");
     }
 
-    private static ClientWebSocket CreateControlPlaneWebSocket(Uri targetUri, string deviceToken)
+    private static ClientWebSocket CreateControlPlaneWebSocket(Uri targetUri, string deviceToken, AgentGuiConfig? config)
     {
         var ws = new ClientWebSocket();
         ws.Options.SetRequestHeader("X-Device-Token", deviceToken);
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
         if (string.Equals(targetUri.Scheme, "wss", StringComparison.OrdinalIgnoreCase))
         {
+            var clientCert = ControlPlaneClient.TryLoadDeviceClientCertificate(config);
+            if (clientCert is not null)
+            {
+                ws.Options.ClientCertificates.Add(clientCert);
+            }
             var httpsUri = new UriBuilder(targetUri) { Scheme = Uri.UriSchemeHttps }.Uri;
             ws.Options.RemoteCertificateValidationCallback = (_, cert, _, sslErrors) =>
             {
@@ -695,6 +712,19 @@ public static class ScreenRelayService
             };
         }
         return ws;
+    }
+
+    private static async Task<NativeRelayEngineHandle?> LaunchNativeWithFallbackOutputAsync(
+        string? binaryPath,
+        ActiveRelaySession session,
+        CancellationToken ct)
+    {
+        var h = await TryLaunchNativeRelayEngineAsync(binaryPath, session.TargetFps, session.TargetBitrateKbps, session.MonitorIndex, ct, includeOutputArg: true);
+        if (h is null && session.MonitorIndex > 0)
+        {
+            h = await TryLaunchNativeRelayEngineAsync(binaryPath, session.TargetFps, session.TargetBitrateKbps, 0, ct, includeOutputArg: false);
+        }
+        return h;
     }
 
     private static async Task<byte[]?> ReceiveFullMessageAsync(
@@ -748,7 +778,7 @@ public static class ScreenRelayService
         var targetUri = BuildSessionWsUri(controlUrl, session.SessionId);
         try
         {
-            session.NativeEngine = await TryLaunchNativeRelayEngineAsync(relayBinaryPath, fps, bitrateKbps, ct);
+            session.NativeEngine = await LaunchNativeWithFallbackOutputAsync(relayBinaryPath, session, ct);
             if (session.NativeEngine is null)
             {
                 if (!CppNativeBridge.IsAvailable())
@@ -766,19 +796,19 @@ public static class ScreenRelayService
             while (!ct.IsCancellationRequested)
             {
                 Interlocked.Exchange(ref session.ForceKeyframe, 1);
-                using var cpWs = CreateControlPlaneWebSocket(targetUri, deviceToken);
+                using var cpWs = CreateControlPlaneWebSocket(targetUri, deviceToken, config);
                 try
                 {
                     await cpWs.ConnectAsync(targetUri, ct);
                     backoffMs = 500;
 
-                    if (session.NativeEngine is { IsRunning: true } nativeEng)
+                    if (session.NativeEngine is { IsRunning: true })
                     {
-                        await BridgeNativeEngineToControlPlaneAsync(nativeEng, cpWs, session, config, ct);
+                        await BridgeNativeEngineToControlPlaneAsync(relayBinaryPath, cpWs, session, config, ct);
                     }
                     else
                     {
-                        await StreamCppFallbackToControlPlaneAsync(cpWs, session, config, Math.Clamp(fps, 1, 60), bitrateKbps, ct);
+                        await StreamCppFallbackToControlPlaneAsync(cpWs, session, config, ct);
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -801,31 +831,22 @@ public static class ScreenRelayService
     }
 
     private static async Task BridgeNativeEngineToControlPlaneAsync(
-        NativeRelayEngineHandle nativeEng,
+        string? relayBinaryPath,
         ClientWebSocket cpWs,
         ActiveRelaySession session,
         AgentGuiConfig config,
         CancellationToken ct)
     {
-        using var engWs = new ClientWebSocket();
-        engWs.Options.AddSubProtocol("nsl1");
-        engWs.Options.AddSubProtocol($"bearer.{nativeEng.Token}");
-        var localUri = new Uri($"ws://127.0.0.1:{nativeEng.Port}/stream?take=1&clipboard=1");
-        await engWs.ConnectAsync(localUri, ct);
-
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var lct = linkedCts.Token;
         using var cpSendLock = new SemaphoreSlim(1, 1);
-        using var engSendLock = new SemaphoreSlim(1, 1);
 
-        async Task SafeSendCpAsync(byte[] payload)
+        async Task SafeSendCpBytesAsync(byte[] payload, CancellationToken token)
         {
-            await cpSendLock.WaitAsync(lct);
+            await cpSendLock.WaitAsync(token);
             try
             {
                 if (cpWs.State == WebSocketState.Open)
                 {
-                    await cpWs.SendAsync(payload, WebSocketMessageType.Binary, true, lct);
+                    await cpWs.SendAsync(payload, WebSocketMessageType.Binary, true, token);
                 }
             }
             finally
@@ -834,136 +855,248 @@ public static class ScreenRelayService
             }
         }
 
-        async Task SafeSendEngAsync(byte[] payload)
+        async Task SafeSendCpTextAsync(string jsonText, CancellationToken token)
         {
-            await engSendLock.WaitAsync(lct);
+            await cpSendLock.WaitAsync(token);
             try
             {
-                if (engWs.State == WebSocketState.Open)
+                if (cpWs.State == WebSocketState.Open)
                 {
-                    await engWs.SendAsync(payload, WebSocketMessageType.Binary, true, lct);
+                    await cpWs.SendAsync(Encoding.UTF8.GetBytes(jsonText), WebSocketMessageType.Text, true, token);
                 }
             }
             finally
             {
-                engSendLock.Release();
+                cpSendLock.Release();
             }
         }
 
-        uint currentGen = 1;
-
-        var pumpEngineToCp = Task.Run(async () =>
+        while (!ct.IsCancellationRequested && cpWs.State == WebSocketState.Open)
         {
-            var buf = new byte[64 * 1024];
-            while (!lct.IsCancellationRequested && engWs.State == WebSocketState.Open && cpWs.State == WebSocketState.Open)
+            if (session.NativeEngine is not { IsRunning: true })
             {
-                var pkt = await ReceiveFullMessageAsync(engWs, buf, lct);
-                if (pkt is null) break;
+                session.NativeEngine = await LaunchNativeWithFallbackOutputAsync(relayBinaryPath, session, ct);
+                if (session.NativeEngine is null) break;
+            }
+            var nativeEng = session.NativeEngine;
+            Interlocked.Exchange(ref session.ReloadNativeEngine, 0);
+
+            using var engHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+            engHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", nativeEng.Token);
+
+            using var engWs = new ClientWebSocket();
+            engWs.Options.AddSubProtocol("nsl1");
+            engWs.Options.AddSubProtocol($"bearer.{nativeEng.Token}");
+            var localUri = new Uri($"ws://127.0.0.1:{nativeEng.Port}/stream?take=1&clipboard=1");
+            await engWs.ConnectAsync(localUri, ct);
+
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var lct = linkedCts.Token;
+            using var engSendLock = new SemaphoreSlim(1, 1);
+
+            async Task SafeSendEngAsync(byte[] payload)
+            {
+                await engSendLock.WaitAsync(lct);
                 try
                 {
-                    var frame = DecodeFrame(pkt);
-                    currentGen = frame.Generation;
-                    if (frame.MsgType == Nsl1MsgVideo)
+                    if (engWs.State == WebSocketState.Open)
                     {
-                        Interlocked.Increment(ref session.FramesSent);
-                        if (frame.Payload.Length >= Nsl1VideoMetaSize)
-                        {
-                            session.Width = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(0, 2));
-                            session.Height = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(2, 2));
-                        }
-                        if (frame.IsKeyframe)
-                        {
-                            session.LatestKeyframePacket = pkt;
-                        }
-                        long lastViewerAck = Interlocked.Read(ref session.LastViewerAckTicks);
-                        long elapsedAckMs = lastViewerAck == 0
-                            ? 5000
-                            : (Stopwatch.GetTimestamp() - lastViewerAck) * 1000L / Stopwatch.Frequency;
-                        if (elapsedAckMs > 1500)
-                        {
-                            await SafeSendEngAsync(EncodeAckFrame(frame.Sequence, frame.Generation));
-                        }
+                        await engWs.SendAsync(payload, WebSocketMessageType.Binary, true, lct);
                     }
-                    await SafeSendCpAsync(pkt);
                 }
-                catch
+                finally
                 {
-                    // Ignore malformed packet
+                    engSendLock.Release();
                 }
             }
-            linkedCts.Cancel();
-        }, lct);
 
-        var pumpCpToEngine = Task.Run(async () =>
-        {
-            var buf = new byte[64 * 1024];
-            while (!lct.IsCancellationRequested && cpWs.State == WebSocketState.Open && engWs.State == WebSocketState.Open)
+            uint currentGen = 1;
+
+            var pumpEngineToCp = Task.Run(async () =>
             {
-                var env = await ReceiveWsEnvelopeAsync(cpWs, buf, lct);
-                if (env is null) break;
-                var (msgType, data) = env.Value;
-                if (msgType == WebSocketMessageType.Binary)
+                var buf = new byte[64 * 1024];
+                while (!lct.IsCancellationRequested && engWs.State == WebSocketState.Open && cpWs.State == WebSocketState.Open)
                 {
+                    var pkt = await ReceiveFullMessageAsync(engWs, buf, lct);
+                    if (pkt is null) break;
                     try
                     {
-                        var frame = DecodeFrame(data);
-                        if (frame.MsgType == Nsl1MsgAck)
+                        var frame = DecodeFrame(pkt);
+                        currentGen = frame.Generation;
+                        if (frame.MsgType == Nsl1MsgVideo)
                         {
-                            Interlocked.Exchange(ref session.LastAckSeq, frame.Sequence);
-                            Interlocked.Exchange(ref session.LastViewerAckTicks, Stopwatch.GetTimestamp());
-                            await SafeSendEngAsync(data);
-                        }
-                        else if (frame.MsgType == Nsl1MsgControl)
-                        {
-                            var idr = session.LatestKeyframePacket;
-                            if (idr is not null) await SafeSendCpAsync(idr);
-                        }
-                        else if (frame.MsgType == Nsl1MsgInput)
-                        {
-                            if (config?.Policy is not null && config.Policy.AllowDesktopControl &&
-                                frame.Payload.Length >= Nsl1InputRecordSize &&
-                                frame.Payload.Length % Nsl1InputRecordSize == 0)
+                            Interlocked.Increment(ref session.FramesSent);
+                            if (frame.Payload.Length >= Nsl1VideoMetaSize)
                             {
-                                int count = Math.Min(Nsl1MaxInputBatch, frame.Payload.Length / Nsl1InputRecordSize);
-                                for (int i = 0; i < count; i++)
+                                session.Width = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(0, 2));
+                                session.Height = BinaryPrimitives.ReadUInt16BigEndian(frame.Payload.AsSpan(2, 2));
+                            }
+                            if (frame.IsKeyframe)
+                            {
+                                session.LatestKeyframePacket = pkt;
+                            }
+                            long lastViewerAck = Interlocked.Read(ref session.LastViewerAckTicks);
+                            long elapsedAckMs = lastViewerAck == 0
+                                ? 5000
+                                : (Stopwatch.GetTimestamp() - lastViewerAck) * 1000L / Stopwatch.Frequency;
+                            if (elapsedAckMs > 1500)
+                            {
+                                await SafeSendEngAsync(EncodeAckFrame(frame.Sequence, frame.Generation));
+                            }
+                        }
+                        else if (frame.MsgType == Nsl1MsgClipboard && (config?.Policy?.AllowClipboard ?? true))
+                        {
+                            try
+                            {
+                                var clipText = await engHttp.GetStringAsync($"http://127.0.0.1:{nativeEng.Port}/clipboard", lct);
+                                if (clipText.Length > 65536) clipText = clipText[..65536];
+                                var clipJson = JsonSerializer.Serialize(new { type = "clipboard_updated", text = clipText });
+                                await SafeSendCpTextAsync(clipJson, lct);
+                            }
+                            catch { }
+                        }
+                        await SafeSendCpBytesAsync(pkt, lct);
+                    }
+                    catch { }
+                }
+                linkedCts.Cancel();
+            }, lct);
+
+            var pumpCpToEngine = Task.Run(async () =>
+            {
+                var buf = new byte[64 * 1024];
+                while (!lct.IsCancellationRequested && cpWs.State == WebSocketState.Open && engWs.State == WebSocketState.Open)
+                {
+                    var env = await ReceiveWsEnvelopeAsync(cpWs, buf, lct);
+                    if (env is null) break;
+                    var (msgType, data) = env.Value;
+                    if (msgType == WebSocketMessageType.Binary)
+                    {
+                        try
+                        {
+                            var frame = DecodeFrame(data);
+                            if (frame.MsgType == Nsl1MsgAck)
+                            {
+                                Interlocked.Exchange(ref session.LastAckSeq, frame.Sequence);
+                                Interlocked.Exchange(ref session.LastViewerAckTicks, Stopwatch.GetTimestamp());
+                                await SafeSendEngAsync(data);
+                            }
+                            else if (frame.MsgType == Nsl1MsgControl)
+                            {
+                                var idr = session.LatestKeyframePacket;
+                                if (idr is not null) await SafeSendCpBytesAsync(idr, lct);
+                            }
+                            else if (frame.MsgType == Nsl1MsgInput)
+                            {
+                                if (config?.Policy is not null && config.Policy.AllowDesktopControl &&
+                                    frame.Payload.Length >= Nsl1InputRecordSize &&
+                                    frame.Payload.Length % Nsl1InputRecordSize == 0)
                                 {
-                                    var recSlice = frame.Payload.AsSpan(i * Nsl1InputRecordSize, Nsl1InputRecordSize);
-                                    var singleInput = EncodeFrame(Nsl1MsgInput, recSlice, flags: 0, generation: currentGen, sequence: 0);
-                                    await SafeSendEngAsync(singleInput);
+                                    int count = Math.Min(Nsl1MaxInputBatch, frame.Payload.Length / Nsl1InputRecordSize);
+                                    for (int i = 0; i < count; i++)
+                                    {
+                                        var recSlice = frame.Payload.AsSpan(i * Nsl1InputRecordSize, Nsl1InputRecordSize);
+                                        var singleInput = EncodeFrame(Nsl1MsgInput, recSlice, flags: 0, generation: currentGen, sequence: 0);
+                                        await SafeSendEngAsync(singleInput);
+                                    }
                                 }
                             }
                         }
+                        catch { }
                     }
-                    catch { }
-                }
-                else if (msgType == WebSocketMessageType.Text)
-                {
-                    try
+                    else if (msgType == WebSocketMessageType.Text)
                     {
-                        using var jdoc = JsonDocument.Parse(Encoding.UTF8.GetString(data));
-                        var root = jdoc.RootElement;
-                        var mtype = root.TryGetProperty("type", out var tEl) ? (tEl.GetString() ?? "").ToLowerInvariant() : "";
-                        if (mtype == "session_terminated")
+                        try
                         {
-                            session.Cts.Cancel();
-                            linkedCts.Cancel();
-                            return;
+                            using var jdoc = JsonDocument.Parse(Encoding.UTF8.GetString(data));
+                            var root = jdoc.RootElement;
+                            var mtype = root.TryGetProperty("type", out var tEl) ? (tEl.GetString() ?? "").ToLowerInvariant() : "";
+                            if (mtype == "session_terminated")
+                            {
+                                session.Cts.Cancel();
+                                linkedCts.Cancel();
+                                return;
+                            }
+                            if (mtype == "request_keyframe")
+                            {
+                                var idr = session.LatestKeyframePacket;
+                                if (idr is not null) await SafeSendCpBytesAsync(idr, lct);
+                            }
+                            else if ((mtype == "switch_monitor" || mtype == "set_monitor") &&
+                                     root.TryGetProperty("monitor_index", out var monEl) && monEl.TryGetInt32(out var nextMon))
+                            {
+                                int clampedMon = Math.Max(0, nextMon);
+                                if (clampedMon != session.MonitorIndex)
+                                {
+                                    session.MonitorIndex = clampedMon;
+                                    Interlocked.Exchange(ref session.ReloadNativeEngine, 1);
+                                    linkedCts.Cancel();
+                                    return;
+                                }
+                            }
+                            else if (mtype == "quality_updated" && root.TryGetProperty("video", out var vidEl) && vidEl.ValueKind == JsonValueKind.Object)
+                            {
+                                bool reload = false;
+                                if (vidEl.TryGetProperty("fps", out var fEl) && fEl.TryGetInt32(out var fVal))
+                                {
+                                    int nf = Math.Clamp(fVal, 10, 120);
+                                    if (nf != session.TargetFps) { session.TargetFps = nf; reload = true; }
+                                }
+                                if (vidEl.TryGetProperty("bitrate_kbps", out var bEl) && bEl.TryGetInt32(out var bVal))
+                                {
+                                    int nb = Math.Clamp(bVal, 1000, 40_000);
+                                    if (nb != session.TargetBitrateKbps) { session.TargetBitrateKbps = nb; reload = true; }
+                                }
+                                if (vidEl.TryGetProperty("monitor_index", out var mEl2) && mEl2.TryGetInt32(out var mVal2))
+                                {
+                                    int nm = Math.Max(0, mVal2);
+                                    if (nm != session.MonitorIndex) { session.MonitorIndex = nm; reload = true; }
+                                }
+                                if (reload)
+                                {
+                                    Interlocked.Exchange(ref session.ReloadNativeEngine, 1);
+                                    linkedCts.Cancel();
+                                    return;
+                                }
+                            }
+                            else if (mtype == "clipboard_set" && (config?.Policy?.AllowClipboard ?? true) &&
+                                     root.TryGetProperty("text", out var txtEl) && txtEl.ValueKind == JsonValueKind.String)
+                            {
+                                var textVal = txtEl.GetString() ?? "";
+                                if (textVal.Length > 65536) textVal = textVal[..65536];
+                                using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(textVal));
+                                content.Headers.ContentType = new MediaTypeHeaderValue("text/plain") { CharSet = "utf-8" };
+                                using var _ = await engHttp.PostAsync($"http://127.0.0.1:{nativeEng.Port}/clipboard", content, lct);
+                            }
+                            else if (mtype == "clipboard_get" && (config?.Policy?.AllowClipboard ?? true))
+                            {
+                                var clipText = await engHttp.GetStringAsync($"http://127.0.0.1:{nativeEng.Port}/clipboard", lct);
+                                if (clipText.Length > 65536) clipText = clipText[..65536];
+                                var clipJson = JsonSerializer.Serialize(new { type = "clipboard_updated", text = clipText });
+                                await SafeSendCpTextAsync(clipJson, lct);
+                            }
                         }
-                        if (mtype == "request_keyframe")
-                        {
-                            var idr = session.LatestKeyframePacket;
-                            if (idr is not null) await SafeSendCpAsync(idr);
-                        }
+                        catch { }
                     }
-                    catch { }
                 }
-            }
-            linkedCts.Cancel();
-        }, lct);
+                linkedCts.Cancel();
+            }, lct);
 
-        await Task.WhenAny(pumpEngineToCp, pumpCpToEngine);
-        linkedCts.Cancel();
-        try { await Task.WhenAll(pumpEngineToCp, pumpCpToEngine); } catch { }
+            await Task.WhenAny(pumpEngineToCp, pumpCpToEngine);
+            linkedCts.Cancel();
+            try { await Task.WhenAll(pumpEngineToCp, pumpCpToEngine); } catch { }
+
+            if (Interlocked.Exchange(ref session.ReloadNativeEngine, 0) == 1 && !ct.IsCancellationRequested && cpWs.State == WebSocketState.Open)
+            {
+                try { session.NativeEngine?.Dispose(); } catch { }
+                session.NativeEngine = null;
+                var ackJson = JsonSerializer.Serialize(new { type = "monitor_switched", ok = true, monitor_index = session.MonitorIndex });
+                try { await SafeSendCpTextAsync(ackJson, ct); } catch { }
+                continue;
+            }
+            break;
+        }
+
         if (!ct.IsCancellationRequested)
         {
             throw new WebSocketException("Screen relay stream loop disconnected; triggering reconnect.");
@@ -974,12 +1107,27 @@ public static class ScreenRelayService
         ClientWebSocket ws,
         ActiveRelaySession session,
         AgentGuiConfig config,
-        int fps,
-        int bitrateKbps,
         CancellationToken ct)
     {
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var lct = linkedCts.Token;
+        using var sendLock = new SemaphoreSlim(1, 1);
+
+        async Task SafeSendTextAsync(string jsonText)
+        {
+            await sendLock.WaitAsync(lct);
+            try
+            {
+                if (ws.State == WebSocketState.Open)
+                {
+                    await ws.SendAsync(Encoding.UTF8.GetBytes(jsonText), WebSocketMessageType.Text, true, lct);
+                }
+            }
+            finally
+            {
+                sendLock.Release();
+            }
+        }
 
         var recvTask = Task.Run(async () =>
         {
@@ -1033,6 +1181,23 @@ public static class ScreenRelayService
                         {
                             session.MonitorIndex = Math.Max(0, nextMon);
                             Interlocked.Exchange(ref session.ForceKeyframe, 1);
+                            await SafeSendTextAsync(JsonSerializer.Serialize(new { type = "monitor_switched", ok = true, monitor_index = session.MonitorIndex }));
+                        }
+                        else if (mtype == "quality_updated" && root.TryGetProperty("video", out var vidEl) && vidEl.ValueKind == JsonValueKind.Object)
+                        {
+                            if (vidEl.TryGetProperty("fps", out var fEl) && fEl.TryGetInt32(out var fVal))
+                            {
+                                session.TargetFps = Math.Clamp(fVal, 1, 60);
+                            }
+                            if (vidEl.TryGetProperty("bitrate_kbps", out var bEl) && bEl.TryGetInt32(out var bVal))
+                            {
+                                session.TargetBitrateKbps = Math.Clamp(bVal, 500, 20_000);
+                            }
+                            if (vidEl.TryGetProperty("monitor_index", out var mEl2) && mEl2.TryGetInt32(out var mVal2))
+                            {
+                                session.MonitorIndex = Math.Max(0, mVal2);
+                            }
+                            Interlocked.Exchange(ref session.ForceKeyframe, 1);
                         }
                         else if (mtype == "request_keyframe")
                         {
@@ -1046,12 +1211,13 @@ public static class ScreenRelayService
         }, lct);
 
         var sw = Stopwatch.StartNew();
-        int intervalMs = Math.Max(16, 1000 / Math.Max(1, fps));
-        int adaptiveKbps = Math.Clamp(bitrateKbps, 1500, 8000);
+        int adaptiveKbps = Math.Clamp(session.TargetBitrateKbps, 1500, 8000);
         uint seq = 0;
 
         while (!lct.IsCancellationRequested && ws.State == WebSocketState.Open)
         {
+            int fps = Math.Clamp(session.TargetFps, 1, 60);
+            int intervalMs = Math.Max(16, 1000 / fps);
             long tickStart = sw.ElapsedMilliseconds;
             long lastAck = Interlocked.Read(ref session.LastAckSeq);
             long lastAckTicks = Interlocked.Read(ref session.LastViewerAckTicks);
@@ -1064,7 +1230,7 @@ public static class ScreenRelayService
                 await Task.Delay(16, lct);
                 continue;
             }
-            if (inFlight <= 4 && adaptiveKbps < Math.Clamp(bitrateKbps, 1500, 8000))
+            if (inFlight <= 4 && adaptiveKbps < Math.Clamp(session.TargetBitrateKbps, 1500, 8000))
             {
                 adaptiveKbps = Math.Min(8000, adaptiveKbps + 150);
             }
@@ -1080,7 +1246,15 @@ public static class ScreenRelayService
                     ulong tsUs = (ulong)(sw.ElapsedTicks * 1_000_000L / Stopwatch.Frequency);
                     var packet = EncodeVideoFrame(nal, w, h, tsUs, key, generation: 1, sequence: seq);
                     if (key) session.LatestKeyframePacket = packet;
-                    await ws.SendAsync(packet, WebSocketMessageType.Binary, endOfMessage: true, lct);
+                    await sendLock.WaitAsync(lct);
+                    try
+                    {
+                        await ws.SendAsync(packet, WebSocketMessageType.Binary, endOfMessage: true, lct);
+                    }
+                    finally
+                    {
+                        sendLock.Release();
+                    }
                     Interlocked.Increment(ref session.FramesSent);
                 }
             }

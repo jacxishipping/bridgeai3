@@ -264,6 +264,42 @@ jobs:
             .run/webrtc_production_e2e_evidence.json
           retention-days: 30
 
+  screen-relay-webcodecs-e2e:
+    name: Screen Relay Native Engine + Xvfb + Chromium WebCodecs E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout vercel-labs/screen-relay
+        uses: actions/checkout@v4
+        with:
+          repository: vercel-labs/screen-relay
+          path: .run/screen-relay-src
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build native C++ relay-engine & install Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config xvfb x11-xserver-utils \
+            libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxtst-dev \
+            libx264-dev libwebsockets-dev libavcodec-dev libavutil-dev libswscale-dev
+          make -C .run/screen-relay-src -j"$(nproc)" relay-engine
+          mkdir -p ~/.ai-bridge/bin
+          cp .run/screen-relay-src/relay-engine ~/.ai-bridge/bin/relay-engine
+          chmod +x ~/.ai-bridge/bin/relay-engine
+      - name: Install Python control plane + Playwright Chromium
+        run: |
+          pip install -e ".[dev,webrtc,browser]"
+          playwright install --with-deps chromium
+      - name: Run Xvfb + relay-engine + WebCodecs VideoDecoder E2E
+        run: |
+          python scripts/screen_relay_browser_e2e.py --require-relay-engine --out .run/screen_relay_browser_e2e_evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-relay-webcodecs-e2e-evidence
+          path: .run/screen_relay_browser_e2e_evidence.json
+          retention-days: 30
+
   security-and-supply-chain:
     name: Security, SBOM & Supply-Chain Gate (Release 2)
     runs-on: ubuntu-latest

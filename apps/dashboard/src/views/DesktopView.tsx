@@ -77,6 +77,14 @@ export function DesktopView({
   const [audioTrackActive, setAudioTrackActive] = useState(false);
   const [audioMuted, setAudioMuted] = useState(true);
   const [audioBackend, setAudioBackend] = useState<string>("");
+  const [remoteClipboard, setRemoteClipboard] = useState<string>("");
+  const [liveVisionInstruction, setLiveVisionInstruction] = useState<string>(
+    "Continuously inspect this computer screen. Report meaningful changes, errors, alerts, or task progress. Do not infer or expose secrets.",
+  );
+  const [liveVisionStatus, setLiveVisionStatus] = useState<string>("idle");
+  const [liveVisionText, setLiveVisionText] = useState<string>("");
+  const [liveVisionError, setLiveVisionError] = useState<string>("");
+  const [liveVisionBusy, setLiveVisionBusy] = useState<boolean>(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [a11yLoading, setA11yLoading] = useState(false);
   const [a11yBusy, setA11yBusy] = useState(false);
@@ -101,7 +109,52 @@ export function DesktopView({
   const relayReconnectTimerRef = useRef<number | null>(null);
   const relayStoppingRef = useRef<boolean>(false);
   const lastPointerMoveMsRef = useRef<number>(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioNextTimeRef = useRef<number>(0);
+  const audioMutedRef = useRef<boolean>(true);
   const relaySeqRef = useRef<number>(1);
+
+  useEffect(() => {
+    audioMutedRef.current = audioMuted;
+  }, [audioMuted]);
+
+  const playRelayAudioPcm = useCallback((pcmB64: string, sampleRate: number, channels: number) => {
+    if (audioMutedRef.current) return;
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === "closed") {
+      ctx = new AudioCtx({ sampleRate });
+      audioCtxRef.current = ctx;
+      audioNextTimeRef.current = 0;
+    }
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+    const bin = window.atob(pcmB64);
+    const sampleCount = Math.floor(bin.length / 2);
+    const frames = Math.floor(sampleCount / Math.max(1, channels));
+    if (frames <= 0) return;
+    const audioBuf = ctx.createBuffer(Math.max(1, channels), frames, sampleRate);
+    const view = new DataView(new ArrayBuffer(bin.length));
+    for (let i = 0; i < bin.length; i++) view.setUint8(i, bin.charCodeAt(i));
+    for (let ch = 0; ch < Math.max(1, channels); ch++) {
+      const chData = audioBuf.getChannelData(ch);
+      for (let f = 0; f < frames; f++) {
+        const s16 = view.getInt16((f * Math.max(1, channels) + ch) * 2, true);
+        chData[f] = s16 / 32768;
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(ctx.destination);
+    const now = ctx.currentTime;
+    const startAt = Math.max(now + 0.015, audioNextTimeRef.current);
+    // Reset jitter horizon if >250ms ahead
+    const clampedStart = startAt - now > 0.25 ? now + 0.02 : startAt;
+    src.start(clampedStart);
+    audioNextTimeRef.current = clampedStart + audioBuf.duration;
+  }, []);
   const sessionIdRef = useRef<string | null>(null);
   const seenAgentIce = useRef(0);
   const pollTimerRef = useRef<number | null>(null);
@@ -501,6 +554,15 @@ export function DesktopView({
     }
     relayPendingAcksRef.current = [];
     setRelayCursorCss(null);
+    setAudioTrackActive(false);
+    setAudioMuted(true);
+    setAudioBackend("");
+    setLiveVisionStatus("idle");
+    setLiveVisionError("");
+    if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
     sessionIdRef.current = null;
     if (sid) {
       try {
@@ -684,10 +746,27 @@ export function DesktopView({
                 monitor_index?: number;
                 reason?: string;
                 detail?: string;
+                text?: string;
+                active?: boolean;
+                backend?: string;
+                rate?: number;
+                channels?: number;
+                pcm_b64?: string;
               };
               if (msg.type === "monitor_switched") {
                 relayGotKeyframeRef.current = false;
                 onToast(`Screen Relay switched to Display ${msg.monitor_index ?? selectedMonitorRef.current}`);
+              } else if (msg.type === "clipboard_updated" && typeof msg.text === "string") {
+                setRemoteClipboard(msg.text);
+                void navigator.clipboard?.writeText(msg.text).catch(() => undefined);
+                onToast(`Remote clipboard synced (${msg.text.length} chars)`);
+              } else if (msg.type === "audio_status") {
+                setAudioTrackActive(Boolean(msg.active));
+                if (msg.backend) setAudioBackend(msg.backend);
+              } else if (msg.type === "audio_pcm" && typeof msg.pcm_b64 === "string") {
+                setAudioTrackActive(true);
+                if (msg.backend) setAudioBackend(msg.backend);
+                playRelayAudioPcm(msg.pcm_b64, msg.rate || 24000, msg.channels || 1);
               } else if (msg.type === "control_denied" || msg.type === "input_denied") {
                 onToast(`Control denied: ${msg.reason || "view_only"}`);
               } else if (msg.type === "control_revoked") {
@@ -736,7 +815,26 @@ export function DesktopView({
       await stopScreenRelay();
       throw err;
     }
-  }, [api, controlArmed, controlBlockedReason, deviceId, onToast, stopScreenRelay]);
+  }, [api, controlArmed, controlBlockedReason, deviceId, onToast, playRelayAudioPcm, stopScreenRelay]);
+
+  useEffect(() => {
+    if (!streaming || activeTransport !== "screen_relay" || (liveVisionStatus !== "starting" && liveVisionStatus !== "streaming")) {
+      return;
+    }
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    const poll = window.setInterval(() => {
+      void api
+        .getLiveVision(sid)
+        .then((st) => {
+          setLiveVisionStatus(st.status || "idle");
+          if (typeof st.last_text === "string") setLiveVisionText(st.last_text);
+          if (typeof st.last_error === "string") setLiveVisionError(st.last_error);
+        })
+        .catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(poll);
+  }, [api, streaming, activeTransport, liveVisionStatus]);
 
   useEffect(() => {
     return () => {
@@ -1149,7 +1247,7 @@ export function DesktopView({
         </div>
       )}
 
-      {streaming && activeTransport === "webrtc" && audioTrackActive && (
+      {streaming && (activeTransport === "webrtc" || activeTransport === "screen_relay") && audioTrackActive && (
         <div
           role="status"
           style={{
@@ -1882,6 +1980,11 @@ export function DesktopView({
               variant="ghost"
               onClick={async () => {
                 try {
+                  if (activeTransport === "screen_relay" && relayWsRef.current?.readyState === WebSocket.OPEN) {
+                    relayWsRef.current.send(JSON.stringify({ type: "clipboard_get" }));
+                    onToast("Requested remote desktop clipboard via Screen Relay");
+                    return;
+                  }
                   const dc = inputDcRef.current;
                   if (activeTransport === "webrtc" && dc && dc.readyState === "open") {
                     dc.send(JSON.stringify({ type: "clipboard_sync", direction: "from_agent" }));
@@ -1909,7 +2012,12 @@ export function DesktopView({
               variant="ghost"
               onClick={async () => {
                 try {
-                  const text = (await navigator.clipboard?.readText()) || "";
+                  const text = (await navigator.clipboard?.readText()) || typeText || "";
+                  if (activeTransport === "screen_relay" && relayWsRef.current?.readyState === WebSocket.OPEN) {
+                    relayWsRef.current.send(JSON.stringify({ type: "clipboard_set", text }));
+                    onToast("Clipboard pushed to remote desktop via Screen Relay");
+                    return;
+                  }
                   const dc = inputDcRef.current;
                   if (activeTransport === "webrtc" && dc && dc.readyState === "open") {
                     dc.send(JSON.stringify({ type: "clipboard_sync", direction: "to_agent", text }));
@@ -1943,6 +2051,117 @@ export function DesktopView({
                 : "Arm interactive control above only when dual-control input is required."}
             </span>
           </div>
+        </SurfaceCard>
+      )}
+
+      {streaming && activeTransport === "screen_relay" && (
+        <SurfaceCard style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Eye size={15} style={{ color: "#22d3ee" }} />
+              <strong style={{ fontSize: 13 }}>Managed Gemini Live Screen Analysis</strong>
+              <StatusBadge
+                status={
+                  liveVisionStatus === "streaming"
+                    ? "ok"
+                    : liveVisionStatus === "starting"
+                      ? "warn"
+                      : liveVisionStatus === "error"
+                        ? "err"
+                        : "muted"
+                }
+                label={`Vision · ${liveVisionStatus}`}
+              />
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {remoteClipboard && (
+                <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                  Clipboard ({remoteClipboard.length} chars)
+                </span>
+              )}
+              {liveVisionStatus === "streaming" || liveVisionStatus === "starting" ? (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={liveVisionBusy}
+                  onClick={async () => {
+                    const sid = sessionIdRef.current;
+                    if (!sid) return;
+                    setLiveVisionBusy(true);
+                    try {
+                      await api.stopLiveVision(sid);
+                      setLiveVisionStatus("stopped");
+                      onToast("Stopped Gemini Live screen analysis");
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : "Failed to stop live vision");
+                    } finally {
+                      setLiveVisionBusy(false);
+                    }
+                  }}
+                >
+                  Stop Analysis
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={liveVisionBusy || !sessionIdRef.current}
+                  onClick={async () => {
+                    const sid = sessionIdRef.current;
+                    if (!sid) return;
+                    setLiveVisionBusy(true);
+                    setLiveVisionError("");
+                    try {
+                      const res = await api.startLiveVision(sid, liveVisionInstruction);
+                      setLiveVisionStatus(res.status || "starting");
+                      if (res.last_text) setLiveVisionText(res.last_text);
+                      onToast("Started Gemini Live screen analysis");
+                    } catch (err) {
+                      const msg = err instanceof Error ? err.message : "Failed to start live vision";
+                      setLiveVisionError(msg);
+                      onToast(msg);
+                    } finally {
+                      setLiveVisionBusy(false);
+                    }
+                  }}
+                >
+                  Start Live Analysis
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <input
+            type="text"
+            aria-label="Live screen analysis instruction"
+            className="field"
+            style={{ width: "100%", fontSize: 12 }}
+            value={liveVisionInstruction}
+            onChange={(e) => setLiveVisionInstruction(e.target.value)}
+            placeholder="Instruction for Gemini Live continuous screen inspection..."
+          />
+
+          {liveVisionError && (
+            <div style={{ fontSize: 11.5, color: "#f87171" }}>{liveVisionError}</div>
+          )}
+          {liveVisionText && (
+            <pre
+              className="mono"
+              style={{
+                margin: 0,
+                padding: "8px 10px",
+                borderRadius: 8,
+                background: "rgba(15, 23, 42, 0.65)",
+                border: "1px solid rgba(148, 163, 184, 0.18)",
+                fontSize: 11.5,
+                maxHeight: 160,
+                overflowY: "auto",
+                whiteSpace: "pre-wrap",
+              }}
+            >
+              {liveVisionText}
+            </pre>
+          )}
         </SurfaceCard>
       )}
     </div>

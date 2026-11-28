@@ -1043,6 +1043,40 @@ export class ApiClient {
     });
   }
 
+  async startLiveVision(
+    sessionId: string,
+    instruction?: string,
+  ): Promise<{
+    session_id: string;
+    provider: string;
+    model: string;
+    status: string;
+    last_text: string;
+    last_error: string;
+  }> {
+    return this.request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/live-vision`, {
+      method: "POST",
+      body: JSON.stringify(instruction ? { instruction } : {}),
+    });
+  }
+
+  async getLiveVision(sessionId: string): Promise<{
+    session_id: string;
+    provider?: string;
+    model?: string;
+    status: string;
+    last_text?: string;
+    last_error?: string;
+  }> {
+    return this.request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/live-vision`);
+  }
+
+  async stopLiveVision(sessionId: string): Promise<{ session_id: string; status: string }> {
+    return this.request(`/api/v1/sessions/${encodeURIComponent(sessionId)}/live-vision`, {
+      method: "DELETE",
+    });
+  }
+
   async sessionClipboard(
     sessionId: string,
     payload: { action: "get" | "set"; text?: string; paste?: boolean },

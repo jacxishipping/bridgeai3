@@ -886,6 +886,7 @@ class LocalNsl1Streamer:
         bitrate_kbps: int = 4500,
         monitor_index: int = 0,
         on_binary_frame: Callable[[bytes], Any] | None = None,
+        on_json_event: Callable[[dict[str, Any]], Any] | None = None,
         control_url: str | None = None,
         device_token: str | None = None,
     ) -> None:
@@ -896,9 +897,11 @@ class LocalNsl1Streamer:
         self.bitrate_kbps = max(300, min(40000, int(bitrate_kbps)))
         self.monitor_index = max(0, int(monitor_index))
         self._on_binary_frame = on_binary_frame
+        self._on_json_event = on_json_event
         self._control_url = (control_url or "").strip().rstrip("/")
         self._device_token = (device_token or "").strip()
         self._stop = threading.Event()
+        self._reload_engine = threading.Event()
         self._force_keyframe = threading.Event()
         self._force_keyframe.set()
         self._thread: threading.Thread | None = None
@@ -916,9 +919,63 @@ class LocalNsl1Streamer:
         self._latest_keyframe_packet: bytes | None = None
 
     def switch_monitor(self, monitor_index: int) -> int:
-        self.monitor_index = max(0, int(monitor_index))
+        next_idx = max(0, int(monitor_index))
+        changed = next_idx != self.monitor_index
+        self.monitor_index = next_idx
         self._force_keyframe.set()
+        if changed and self._engine is not None and self._engine.running:
+            self._reload_engine.set()
         return self.monitor_index
+
+    def update_quality(
+        self,
+        *,
+        fps: int | None = None,
+        bitrate_kbps: int | None = None,
+        monitor_index: int | None = None,
+    ) -> None:
+        changed = False
+        has_native = bool(self._engine is not None or find_screen_relay_binary())
+        if fps is not None:
+            next_fps = max(10 if has_native else 1, min(120 if has_native else 60, int(fps)))
+            if next_fps != self.fps:
+                self.fps = next_fps
+                changed = True
+        if bitrate_kbps is not None:
+            next_kbps = max(300, min(40000, int(bitrate_kbps)))
+            if next_kbps != self.bitrate_kbps:
+                self.bitrate_kbps = next_kbps
+                changed = True
+        if monitor_index is not None:
+            next_mon = max(0, int(monitor_index))
+            if next_mon != self.monitor_index:
+                self.monitor_index = next_mon
+                changed = True
+        self._force_keyframe.set()
+        if changed and self._engine is not None and self._engine.running:
+            self._reload_engine.set()
+
+    def get_clipboard_text(self) -> str:
+        if self._engine is not None and self._engine.running:
+            try:
+                return self._engine.get_clipboard()[:65536]
+            except Exception:
+                pass
+        from . import tools
+
+        return str(tools.get_clipboard().get("text") or "")[:65536]
+
+    def set_clipboard_text(self, text: str) -> bool:
+        trimmed = str(text or "")[:65536]
+        if self._engine is not None and self._engine.running:
+            try:
+                return self._engine.set_clipboard(trimmed)
+            except Exception:
+                pass
+        from . import tools
+
+        tools.set_clipboard(text=trimmed, paste=False, approval_granted=True)
+        return True
 
     def request_keyframe(self) -> None:
         self._force_keyframe.set()
@@ -995,16 +1052,30 @@ class LocalNsl1Streamer:
         bin_path = find_screen_relay_binary()
         if not bin_path:
             return None
+        out_hint = str(self.monitor_index) if self.monitor_index > 0 else None
         eng = ScreenRelayEngine(
             binary_path=bin_path,
             fps=max(10, min(120, self.fps)),
             bitrate_kbps=self.bitrate_kbps,
+            output_name=out_hint,
         )
-        if eng.start(timeout_seconds=4.5):
+        if eng.start(timeout_seconds=4.0):
             self._engine = eng
             self._backend = "relay_engine"
             return eng
         eng.stop()
+        if out_hint:
+            # Retry without explicit --output hint if backend uses symbolic output names
+            eng = ScreenRelayEngine(
+                binary_path=bin_path,
+                fps=max(10, min(120, self.fps)),
+                bitrate_kbps=self.bitrate_kbps,
+            )
+            if eng.start(timeout_seconds=4.0):
+                self._engine = eng
+                self._backend = "relay_engine"
+                return eng
+            eng.stop()
         logger.info("Native relay-engine unavailable on this display; falling back to PyAV H.264 NSL1.")
         self._backend = "pyav_h264_nsl1"
         return None
@@ -1037,46 +1108,103 @@ class LocalNsl1Streamer:
                 if _RELAY_SESSIONS.get(self.session_id) is self:
                     _RELAY_SESSIONS.pop(self.session_id, None)
 
+    def _emit_json_local(self, event: dict[str, Any]) -> None:
+        if self._on_json_event is not None:
+            try:
+                self._on_json_event(event)
+            except Exception:
+                pass
+
+    def _start_optional_audio_sideband(self, send_json_fn: Callable[[dict[str, Any]], None]) -> Any:
+        import base64
+
+        from . import desktop_audio
+
+        cap = desktop_audio.CrossOsLoopbackCapture()
+        if not cap.start():
+            return None
+
+        def _audio_pump() -> None:
+            send_json_fn({"type": "audio_status", "active": True, "backend": cap.backend, "rate": cap.sample_rate, "channels": cap.channels})
+            while not self._stop.is_set():
+                chunk = cap.read_chunk_nowait()
+                if chunk is None:
+                    time.sleep(0.02)
+                    continue
+                send_json_fn(
+                    {
+                        "type": "audio_pcm",
+                        "rate": cap.sample_rate,
+                        "channels": cap.channels,
+                        "backend": cap.backend,
+                        "pcm_b64": base64.b64encode(chunk).decode("ascii"),
+                    }
+                )
+
+        threading.Thread(target=_audio_pump, name=f"relay-audio-{self.session_id[:8]}", daemon=True).start()
+        return cap
+
     async def _run_local_native_engine_bridge(self) -> None:
-        """Pump packets from loopback ``relay-engine`` into ``self._on_binary_frame``."""
+        """Pump packets from loopback ``relay-engine`` into ``self._on_binary_frame`` with hot reload."""
         import websockets
 
-        assert self._engine is not None
-        self._engine_loop = asyncio.get_running_loop()
-        stream_url = f"{self._engine.ws_stream_url}?take=1&clipboard=1"
-        subprotocols = [NSL1_SUBPROTOCOL, f"bearer.{self._engine.token}"]
-        async with websockets.connect(
-            stream_url,
-            subprotocols=subprotocols,  # type: ignore[arg-type]
-            max_size=NSL1_MAX_PAYLOAD_BYTES + 64,
-        ) as eng_ws:
-            self._engine_ws = eng_ws
+        audio_cap = self._start_optional_audio_sideband(self._emit_json_local)
+        try:
             while not self._stop.is_set():
-                try:
-                    raw = await asyncio.wait_for(eng_ws.recv(), timeout=1.0)
-                except asyncio.TimeoutError:
-                    continue
-                if not isinstance(raw, (bytes, bytearray)):
-                    continue
-                pkt = bytes(raw)
-                try:
-                    frame = decode_nsl1_frame(pkt)
-                except ValueError:
-                    continue
-                self._generation = frame.generation
-                if frame.msg_type == NSL1_MSG_VIDEO:
-                    self._seq = frame.seq
-                    self._frames_sent += 1
-                    if len(frame.payload) >= NSL1_VIDEO_META_SIZE:
-                        w, h, _ts, _nal = decode_nsl1_video_payload(frame.payload)
-                        self._width, self._height = w, h
-                    if frame.is_keyframe:
-                        self._latest_keyframe_packet = pkt
-                    # Auto-ACK when no browser viewer has ACKed in the past 1.5s so relay-engine's 3s window stays alive
-                    if time.monotonic() - self._last_viewer_ack_mono > 1.5:
-                        await eng_ws.send(encode_nsl1_ack(frame.seq, generation=frame.generation))
-                if self._on_binary_frame is not None:
-                    self._on_binary_frame(pkt)
+                if self._engine is None or not self._engine.running:
+                    if await asyncio.to_thread(self._try_start_native_engine) is None:
+                        raise RuntimeError("Native relay-engine failed during reload")
+                assert self._engine is not None
+                self._reload_engine.clear()
+                self._engine_loop = asyncio.get_running_loop()
+                stream_url = f"{self._engine.ws_stream_url}?take=1&clipboard=1"
+                subprotocols = [NSL1_SUBPROTOCOL, f"bearer.{self._engine.token}"]
+                async with websockets.connect(
+                    stream_url,
+                    subprotocols=subprotocols,  # type: ignore[arg-type]
+                    max_size=NSL1_MAX_PAYLOAD_BYTES + 64,
+                ) as eng_ws:
+                    self._engine_ws = eng_ws
+                    while not self._stop.is_set() and not self._reload_engine.is_set():
+                        try:
+                            raw = await asyncio.wait_for(eng_ws.recv(), timeout=0.5)
+                        except asyncio.TimeoutError:
+                            continue
+                        if not isinstance(raw, (bytes, bytearray)):
+                            continue
+                        pkt = bytes(raw)
+                        try:
+                            frame = decode_nsl1_frame(pkt)
+                        except ValueError:
+                            continue
+                        self._generation = frame.generation
+                        if frame.msg_type == NSL1_MSG_VIDEO:
+                            self._seq = frame.seq
+                            self._frames_sent += 1
+                            if len(frame.payload) >= NSL1_VIDEO_META_SIZE:
+                                w, h, _ts, _nal = decode_nsl1_video_payload(frame.payload)
+                                self._width, self._height = w, h
+                            if frame.is_keyframe:
+                                self._latest_keyframe_packet = pkt
+                            if time.monotonic() - self._last_viewer_ack_mono > 1.5:
+                                await eng_ws.send(encode_nsl1_ack(frame.seq, generation=frame.generation))
+                        elif frame.msg_type == NSL1_MSG_CLIPBOARD and self._engine is not None:
+                            try:
+                                clip_txt = await asyncio.to_thread(self._engine.get_clipboard)
+                                self._emit_json_local({"type": "clipboard_updated", "text": clip_txt[:65536]})
+                            except Exception:
+                                pass
+                        if self._on_binary_frame is not None:
+                            self._on_binary_frame(pkt)
+                if self._reload_engine.is_set() and not self._stop.is_set():
+                    self._engine_ws = None
+                    if self._engine is not None:
+                        await asyncio.to_thread(self._engine.stop)
+                        self._engine = None
+                    self._emit_json_local({"type": "monitor_switched", "ok": True, "monitor_index": self.monitor_index})
+        finally:
+            if audio_cap is not None:
+                audio_cap.stop()
 
     def _encode_frame_loop_iter(self, codec_ctx_holder: dict[str, Any]) -> bytes | None:
         import fractions
@@ -1141,24 +1269,29 @@ class LocalNsl1Streamer:
 
     def _run_local_encode_loop(self, *, emit_fn: Callable[[bytes], Any] | None) -> None:
         codec_holder: dict[str, Any] = {}
-        eff_fps = max(1, min(60, self.fps))
-        interval = 1.0 / float(eff_fps)
-        while not self._stop.is_set():
-            t0 = time.monotonic()
-            if self._seq - self._last_ack_seq > 20 and self._last_ack_seq > 0 and (t0 - self._last_viewer_ack_mono) < 2.5:
-                time.sleep(0.015)
-                continue
-            try:
-                packet = self._encode_frame_loop_iter(codec_holder)
-                if packet and emit_fn is not None:
-                    emit_fn(packet)
-            except Exception as exc:
-                logger.debug("screen_relay encode tick failed: %s", exc)
-                time.sleep(0.25)
-                continue
-            elapsed = time.monotonic() - t0
-            if elapsed < interval:
-                time.sleep(interval - elapsed)
+        audio_cap = self._start_optional_audio_sideband(self._emit_json_local)
+        try:
+            while not self._stop.is_set():
+                eff_fps = max(1, min(60, self.fps))
+                interval = 1.0 / float(eff_fps)
+                t0 = time.monotonic()
+                if self._seq - self._last_ack_seq > 20 and self._last_ack_seq > 0 and (t0 - self._last_viewer_ack_mono) < 2.5:
+                    time.sleep(0.015)
+                    continue
+                try:
+                    packet = self._encode_frame_loop_iter(codec_holder)
+                    if packet and emit_fn is not None:
+                        emit_fn(packet)
+                except Exception as exc:
+                    logger.debug("screen_relay encode tick failed: %s", exc)
+                    time.sleep(0.25)
+                    continue
+                elapsed = time.monotonic() - t0
+                if elapsed < interval:
+                    time.sleep(interval - elapsed)
+        finally:
+            if audio_cap is not None:
+                audio_cap.stop()
 
     def _build_outbound_ssl_context(self, ws_url: str) -> ssl.SSLContext | None:
         if not ws_url.startswith("wss://"):
@@ -1213,86 +1346,141 @@ class LocalNsl1Streamer:
                 backoff = min(8.0, backoff * 2.0)
 
     async def _bridge_native_to_outbound(self, native_eng: ScreenRelayEngine, cp_ws: Any) -> None:
-        """Zero-copy bidirectional bridge between local ``relay-engine`` and Control Plane WSS."""
+        """Zero-copy bidirectional bridge between local ``relay-engine`` and Control Plane WSS with hot reload."""
         import websockets
 
-        self._engine_loop = asyncio.get_running_loop()
-        stream_url = f"{native_eng.ws_stream_url}?take=1&clipboard=1"
-        subprotocols = [NSL1_SUBPROTOCOL, f"bearer.{native_eng.token}"]
+        cur_loop = asyncio.get_running_loop()
+        self._engine_loop = cur_loop
+        audio_cap = self._start_optional_audio_sideband(
+            lambda ev: asyncio.run_coroutine_threadsafe(cp_ws.send(json.dumps(ev)), cur_loop)
+        )
+        current_eng: ScreenRelayEngine | None = native_eng
+        try:
+            while not self._stop.is_set():
+                if current_eng is None or not current_eng.running:
+                    current_eng = await asyncio.to_thread(self._try_start_native_engine)
+                    if current_eng is None:
+                        return
+                self._reload_engine.clear()
+                stream_url = f"{current_eng.ws_stream_url}?take=1&clipboard=1"
+                subprotocols = [NSL1_SUBPROTOCOL, f"bearer.{current_eng.token}"]
 
-        async with websockets.connect(
-            stream_url,
-            subprotocols=subprotocols,  # type: ignore[arg-type]
-            max_size=NSL1_MAX_PAYLOAD_BYTES + 64,
-        ) as eng_ws:
-            self._engine_ws = eng_ws
+                async with websockets.connect(
+                    stream_url,
+                    subprotocols=subprotocols,  # type: ignore[arg-type]
+                    max_size=NSL1_MAX_PAYLOAD_BYTES + 64,
+                ) as eng_ws:
+                    self._engine_ws = eng_ws
+                    reload_triggered = asyncio.Event()
 
-            async def _pump_engine_to_cp() -> None:
-                while not self._stop.is_set():
-                    raw = await eng_ws.recv()
-                    if not isinstance(raw, (bytes, bytearray)):
+                    async def _pump_engine_to_cp() -> None:
+                        assert current_eng is not None
+                        while not self._stop.is_set() and not reload_triggered.is_set():
+                            raw = await eng_ws.recv()
+                            if not isinstance(raw, (bytes, bytearray)):
+                                continue
+                            pkt = bytes(raw)
+                            try:
+                                frame = decode_nsl1_frame(pkt)
+                            except ValueError:
+                                continue
+                            self._generation = frame.generation
+                            if frame.msg_type == NSL1_MSG_VIDEO:
+                                self._seq = frame.seq
+                                self._frames_sent += 1
+                                if frame.is_keyframe:
+                                    self._latest_keyframe_packet = pkt
+                                if time.monotonic() - self._last_viewer_ack_mono > 1.5:
+                                    await eng_ws.send(encode_nsl1_ack(frame.seq, generation=frame.generation))
+                            elif frame.msg_type == NSL1_MSG_CLIPBOARD:
+                                try:
+                                    txt = await asyncio.to_thread(current_eng.get_clipboard)
+                                    await cp_ws.send(json.dumps({"type": "clipboard_updated", "text": txt[:65536]}))
+                                except Exception:
+                                    pass
+                            await cp_ws.send(pkt)
+
+                    async def _pump_cp_to_engine() -> None:
+                        assert current_eng is not None
+                        while not self._stop.is_set() and not reload_triggered.is_set():
+                            raw = await cp_ws.recv()
+                            if isinstance(raw, (bytes, bytearray)):
+                                try:
+                                    frame = decode_nsl1_frame(bytes(raw))
+                                except ValueError:
+                                    continue
+                                if frame.msg_type == NSL1_MSG_ACK:
+                                    self._last_ack_seq = max(self._last_ack_seq, frame.seq)
+                                    self._last_viewer_ack_mono = time.monotonic()
+                                    await eng_ws.send(bytes(raw))
+                                elif frame.msg_type == NSL1_MSG_INPUT:
+                                    count = len(frame.payload) // NSL1_INPUT_RECORD_SIZE
+                                    for idx in range(count):
+                                        rec = frame.payload[
+                                            idx * NSL1_INPUT_RECORD_SIZE : (idx + 1) * NSL1_INPUT_RECORD_SIZE
+                                        ]
+                                        await eng_ws.send(
+                                            encode_nsl1_frame(
+                                                NSL1_MSG_INPUT, rec, generation=max(1, self._generation), seq=0
+                                            )
+                                        )
+                                elif frame.msg_type == NSL1_MSG_CONTROL:
+                                    if self._latest_keyframe_packet:
+                                        await cp_ws.send(self._latest_keyframe_packet)
+                            elif isinstance(raw, str):
+                                try:
+                                    msg = json.loads(raw)
+                                    mtype = str(msg.get("type") or "").lower()
+                                    if mtype == "session_terminated":
+                                        self._stop.set()
+                                        return
+                                    if mtype == "request_keyframe" and self._latest_keyframe_packet:
+                                        await cp_ws.send(self._latest_keyframe_packet)
+                                    elif mtype in ("switch_monitor", "set_monitor") and "monitor_index" in msg:
+                                        self.switch_monitor(int(msg["monitor_index"]))
+                                        if self._reload_engine.is_set():
+                                            reload_triggered.set()
+                                            return
+                                    elif mtype == "quality_updated" and isinstance(msg.get("video"), dict):
+                                        vid = msg["video"]
+                                        self.update_quality(
+                                            fps=vid.get("fps"),
+                                            bitrate_kbps=vid.get("bitrate_kbps"),
+                                            monitor_index=vid.get("monitor_index"),
+                                        )
+                                        if self._reload_engine.is_set():
+                                            reload_triggered.set()
+                                            return
+                                    elif mtype == "clipboard_set" and isinstance(msg.get("text"), str):
+                                        await asyncio.to_thread(current_eng.set_clipboard, msg["text"][:65536])
+                                    elif mtype == "clipboard_get":
+                                        txt = await asyncio.to_thread(current_eng.get_clipboard)
+                                        await cp_ws.send(json.dumps({"type": "clipboard_updated", "text": txt[:65536]}))
+                                except Exception:
+                                    pass
+
+                    done, pending = await asyncio.wait(
+                        [asyncio.create_task(_pump_engine_to_cp()), asyncio.create_task(_pump_cp_to_engine())],
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    for t in pending:
+                        t.cancel()
+                    if reload_triggered.is_set() and not self._stop.is_set():
+                        self._engine_ws = None
+                        await asyncio.to_thread(current_eng.stop)
+                        current_eng = None
+                        await cp_ws.send(
+                            json.dumps({"type": "monitor_switched", "ok": True, "monitor_index": self.monitor_index})
+                        )
                         continue
-                    pkt = bytes(raw)
-                    try:
-                        frame = decode_nsl1_frame(pkt)
-                    except ValueError:
-                        continue
-                    self._generation = frame.generation
-                    if frame.msg_type == NSL1_MSG_VIDEO:
-                        self._seq = frame.seq
-                        self._frames_sent += 1
-                        if frame.is_keyframe:
-                            self._latest_keyframe_packet = pkt
-                        if time.monotonic() - self._last_viewer_ack_mono > 1.5:
-                            await eng_ws.send(encode_nsl1_ack(frame.seq, generation=frame.generation))
-                    await cp_ws.send(pkt)
-
-            async def _pump_cp_to_engine() -> None:
-                while not self._stop.is_set():
-                    raw = await cp_ws.recv()
-                    if isinstance(raw, (bytes, bytearray)):
-                        try:
-                            frame = decode_nsl1_frame(bytes(raw))
-                        except ValueError:
-                            continue
-                        if frame.msg_type == NSL1_MSG_ACK:
-                            self._last_ack_seq = max(self._last_ack_seq, frame.seq)
-                            self._last_viewer_ack_mono = time.monotonic()
-                            await eng_ws.send(bytes(raw))
-                        elif frame.msg_type == NSL1_MSG_INPUT:
-                            count = len(frame.payload) // NSL1_INPUT_RECORD_SIZE
-                            for idx in range(count):
-                                rec = frame.payload[idx * NSL1_INPUT_RECORD_SIZE : (idx + 1) * NSL1_INPUT_RECORD_SIZE]
-                                await eng_ws.send(
-                                    encode_nsl1_frame(NSL1_MSG_INPUT, rec, generation=max(1, self._generation), seq=0)
-                                )
-                        elif frame.msg_type == NSL1_MSG_CONTROL:
-                            if self._latest_keyframe_packet:
-                                await cp_ws.send(self._latest_keyframe_packet)
-                    elif isinstance(raw, str):
-                        try:
-                            msg = json.loads(raw)
-                            mtype = str(msg.get("type") or "").lower()
-                            if mtype == "session_terminated":
-                                self._stop.set()
-                                return
-                            if mtype == "request_keyframe" and self._latest_keyframe_packet:
-                                await cp_ws.send(self._latest_keyframe_packet)
-                            elif mtype == "clipboard_set" and isinstance(msg.get("text"), str):
-                                await asyncio.to_thread(native_eng.set_clipboard, msg["text"])
-                        except Exception:
-                            pass
-
-            done, pending = await asyncio.wait(
-                [asyncio.create_task(_pump_engine_to_cp()), asyncio.create_task(_pump_cp_to_engine())],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for t in pending:
-                t.cancel()
-            for t in done:
-                exc = t.exception()
-                if exc and not self._stop.is_set():
-                    raise exc
+                    for t in done:
+                        exc = t.exception()
+                        if exc and not self._stop.is_set():
+                            raise exc
+                    break
+        finally:
+            if audio_cap is not None:
+                audio_cap.stop()
 
     async def _stream_pyav_to_outbound(self, cp_ws: Any, codec_holder: dict[str, Any]) -> None:
         """Fallback PyAV H.264 outbound streamer when native ``relay-engine`` is not present."""
@@ -1328,6 +1516,21 @@ class LocalNsl1Streamer:
                             return
                         if mtype in ("switch_monitor", "set_monitor") and "monitor_index" in msg:
                             self.switch_monitor(int(msg["monitor_index"]))
+                            await cp_ws.send(
+                                json.dumps({"type": "monitor_switched", "ok": True, "monitor_index": self.monitor_index})
+                            )
+                        elif mtype == "quality_updated" and isinstance(msg.get("video"), dict):
+                            vid = msg["video"]
+                            self.update_quality(
+                                fps=vid.get("fps"),
+                                bitrate_kbps=vid.get("bitrate_kbps"),
+                                monitor_index=vid.get("monitor_index"),
+                            )
+                        elif mtype == "clipboard_set" and isinstance(msg.get("text"), str):
+                            await asyncio.to_thread(self.set_clipboard_text, msg["text"])
+                        elif mtype == "clipboard_get":
+                            txt = await asyncio.to_thread(self.get_clipboard_text)
+                            await cp_ws.send(json.dumps({"type": "clipboard_updated", "text": txt}))
                         elif mtype == "request_keyframe":
                             self.request_keyframe()
                     except Exception:
@@ -1368,6 +1571,7 @@ def start_relay_session(
     bitrate_kbps: int = 4500,
     monitor_index: int = 0,
     on_binary_frame: Callable[[bytes], Any] | None = None,
+    on_json_event: Callable[[dict[str, Any]], Any] | None = None,
     control_url: str | None = None,
     device_token: str | None = None,
 ) -> dict[str, Any]:
@@ -1384,6 +1588,7 @@ def start_relay_session(
         bitrate_kbps=bitrate_kbps,
         monitor_index=monitor_index,
         on_binary_frame=on_binary_frame,
+        on_json_event=on_json_event,
         control_url=control_url,
         device_token=device_token,
     )

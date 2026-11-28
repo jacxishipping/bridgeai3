@@ -75,8 +75,13 @@ public sealed class ControlPlaneClient : IDisposable
             return true;
         }
 
+        var pinnedHost = Environment.GetEnvironmentVariable("AI_BRIDGE_PINNED_HOST")?.Trim();
+        var effectiveHost = string.IsNullOrEmpty(pinnedHost) ? PinnedEc2Host : pinnedHost;
+        var pinnedSha = Environment.GetEnvironmentVariable("AI_BRIDGE_PINNED_CERT_SHA256")?.Trim();
+        var effectiveSha = string.IsNullOrEmpty(pinnedSha) ? PinnedEc2CertificateSha256 : pinnedSha;
+
         if (requestUri is null ||
-            !string.Equals(requestUri.Host, PinnedEc2Host, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(requestUri.Host, effectiveHost, StringComparison.OrdinalIgnoreCase) ||
             errors != SslPolicyErrors.RemoteCertificateChainErrors ||
             certificate is null)
         {
@@ -86,14 +91,40 @@ public sealed class ControlPlaneClient : IDisposable
         var now = DateTime.UtcNow;
         return string.Equals(
                    certificate.GetCertHashString(HashAlgorithmName.SHA256),
-                   PinnedEc2CertificateSha256,
+                   effectiveSha,
                    StringComparison.OrdinalIgnoreCase) &&
                string.Equals(
                    certificate.GetNameInfo(X509NameType.DnsName, forIssuer: false),
-                   PinnedEc2Host,
+                   effectiveHost,
                    StringComparison.OrdinalIgnoreCase) &&
                now >= certificate.NotBefore.ToUniversalTime() &&
                now <= certificate.NotAfter.ToUniversalTime();
+    }
+
+    internal static X509Certificate2? TryLoadDeviceClientCertificate(AgentGuiConfig? config)
+    {
+        var pfxPath = config?.ClientCertPfxPath;
+        if (string.IsNullOrWhiteSpace(pfxPath))
+        {
+            pfxPath = Environment.GetEnvironmentVariable("AI_BRIDGE_CLIENT_CERT_PFX")?.Trim();
+        }
+        if (string.IsNullOrWhiteSpace(pfxPath) || !System.IO.File.Exists(pfxPath))
+        {
+            return null;
+        }
+        var pwd = config?.ClientCertPassword;
+        if (string.IsNullOrEmpty(pwd))
+        {
+            pwd = Environment.GetEnvironmentVariable("AI_BRIDGE_CLIENT_CERT_PASSWORD") ?? "";
+        }
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12FromFile(pfxPath, pwd);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public void SetPaused(bool paused)

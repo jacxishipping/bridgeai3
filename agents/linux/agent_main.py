@@ -54,7 +54,7 @@ else:
 CONFIG_JSON_FILE = DEFAULT_CONFIG_DIR / "agent.json"
 CONFIG_ENV_FILE = DEFAULT_CONFIG_DIR / "agent.env"
 TOKEN_FILE = DEFAULT_CONFIG_DIR / "device.token"
-DEFAULT_CONTROL_URL = "https://jxiptvplayer.app"
+DEFAULT_CONTROL_URL = os.environ.get("AI_BRIDGE_CONTROL_URL") or "https://clideos.us"
 
 # Terminal Colors
 HAS_TTY = sys.stdout.isatty()

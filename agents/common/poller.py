@@ -1065,7 +1065,27 @@ class Poller:
                 ctx_mgr = contextlib.nullcontext()
             with ctx_mgr:
                 try:
-                    result = dispatch(tool_name, args, policy=eff_policy, approval_granted=approval)
+                    run_policy = eff_policy
+                    if (
+                        approval
+                        and bool(args.get("_preauthorized_stream"))
+                        and tool_name
+                        in (
+                            "start_webrtc_stream",
+                            "stop_webrtc_stream",
+                            "start_screen_relay_stream",
+                            "stop_screen_relay_stream",
+                        )
+                    ):
+                        import dataclasses
+
+                        run_policy = dataclasses.replace(
+                            eff_policy,
+                            allow_tier3=True,
+                            desktop_enabled=True,
+                            allowed_tools=frozenset(eff_policy.allowed_tools) | {tool_name},
+                        )
+                    result = dispatch(tool_name, args, policy=run_policy, approval_granted=approval)
                     result_box.update(
                         status="completed",
                         text=json.dumps(result, default=str)[:MAX_RESULT_CHARS],

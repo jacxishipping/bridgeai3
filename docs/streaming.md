@@ -58,3 +58,13 @@ Both the native C++ agent and Python WebRTC manager measure stage-level metrics 
 - `dropped_frames`: Frames skipped due to backpressure.
 - `rtt_ms`: Round-trip network latency via WebRTC DataChannel `ping`/`pong` and `RTCPeerConnection.getStats()`.
 
+## 5. Managed live screen analysis (Gemini)
+AI Bridge can attach a Gemini Live API session to an active `screen_relay` session. The relay remains H.264/NSL1 between the endpoint and control plane; AI Bridge decodes frames and forwards JPEG samples to Gemini. The Live API accepts video as JPEG images at up to 1 FPS, so this is continuous sampled vision rather than forwarding the WebRTC/H.264 bitstream directly.
+
+1. Configure a Gemini API key in the dashboard's AI provider settings (`ai_gemini_key`), or set `AI_BRIDGE_GEMINI_API_KEY` / `GEMINI_API_KEY` on the control plane.
+2. Install the frame decoder dependencies on the control plane with `pip install 'ai-bridge[live-vision]'`.
+3. Call MCP `start_live_screen_analysis(device_id, instruction)`, using `local` for the control-plane host or an enrolled device ID. The sensitive tool creates a view-only `screen_relay` session and forwards screen frames to Google's Gemini API under the normal approval policy.
+4. Call `get_live_screen_analysis(session_id)` with the ID returned from start to retrieve Gemini's latest observation; call `stop_live_screen_analysis(session_id)` to stop analysis and terminate the relay session.
+
+This creates an AI Bridge managed Gemini conversation, separate from any already-open Gemini/ChatGPT/Grok chat. The first implementation supports NSL1 screen-relay sessions; it does not yet attach to WebRTC-only sessions. Configure `AI_BRIDGE_GEMINI_LIVE_MODEL` to override the default Live model.
+

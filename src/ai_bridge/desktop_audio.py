@@ -328,3 +328,159 @@ class WasapiLoopbackCapture:
             self._thread.join(timeout=1.5)
         self._thread = None
         self._started = False
+
+
+class CrossOsLoopbackCapture:
+    """Cross-platform speaker loopback capture (24kHz mono s16le) for ``screen_relay`` WebAudio sideband.
+
+    Uses ``WasapiLoopbackCapture`` on Windows, ``parec`` / ``pw-record`` monitor sources on Linux,
+    and ``ffmpeg`` avfoundation audio capture (when configured via ``AI_BRIDGE_MACOS_AUDIO_DEVICE``) on macOS.
+    Strictly opt-in via ``AI_BRIDGE_DESKTOP_AUDIO=1``.
+    """
+
+    def __init__(self, sample_rate: int = 24000, channels: int = 1, chunk_ms: int = 40) -> None:
+        self.sample_rate = int(sample_rate)
+        self.channels = int(channels)
+        self.samples_per_chunk = max(240, int(self.sample_rate * chunk_ms / 1000))
+        self._q: queue.Queue[bytes] = queue.Queue(maxsize=24)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._proc: Any = None
+        self._wasapi: WasapiLoopbackCapture | None = None
+        self.backend = "disabled"
+
+    def _enqueue(self, pcm: bytes) -> None:
+        try:
+            self._q.put_nowait(pcm)
+        except queue.Full:
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._q.put_nowait(pcm)
+            except queue.Full:
+                pass
+
+    def start(self) -> bool:
+        if not desktop_audio_opted_in():
+            return False
+        import platform
+        import shutil
+        import subprocess
+
+        sys_os = platform.system()
+        if sys_os == "Windows":
+            wasapi = WasapiLoopbackCapture(sample_rate=48000, channels=2, samples_per_frame=self.samples_per_chunk * 2)
+            if wasapi.start():
+                self._wasapi = wasapi
+                self.backend = wasapi.backend
+                return True
+            return False
+
+        cmd: list[str] | None = None
+        if sys_os == "Linux":
+            if shutil.which("parec"):
+                cmd = [
+                    "parec",
+                    "--format=s16le",
+                    f"--rate={self.sample_rate}",
+                    f"--channels={self.channels}",
+                    "--latency-msec=40",
+                    "@DEFAULT_MONITOR@",
+                ]
+                self.backend = "pulseaudio_parec_monitor"
+            elif shutil.which("pw-record"):
+                cmd = [
+                    "pw-record",
+                    "--format=s16",
+                    f"--rate={self.sample_rate}",
+                    f"--channels={self.channels}",
+                    "-",
+                ]
+                self.backend = "pipewire_pw_record"
+        elif sys_os == "Darwin":
+            mac_dev = os.environ.get("AI_BRIDGE_MACOS_AUDIO_DEVICE", "").strip()
+            if mac_dev and shutil.which("ffmpeg"):
+                cmd = [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-loglevel",
+                    "quiet",
+                    "-f",
+                    "avfoundation",
+                    "-i",
+                    f":{mac_dev}",
+                    "-ac",
+                    str(self.channels),
+                    "-ar",
+                    str(self.sample_rate),
+                    "-f",
+                    "s16le",
+                    "-",
+                ]
+                self.backend = "macos_avfoundation_loopback"
+
+        if not cmd:
+            return False
+
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except Exception:
+            self.backend = "disabled"
+            return False
+        self._proc = proc
+        self._stop.clear()
+        bytes_per_chunk = self.samples_per_chunk * self.channels * 2
+
+        def _reader() -> None:
+            try:
+                assert proc.stdout is not None
+                while not self._stop.is_set():
+                    chunk = proc.stdout.read(bytes_per_chunk)
+                    if not chunk:
+                        break
+                    if len(chunk) == bytes_per_chunk:
+                        self._enqueue(chunk)
+            except Exception:
+                pass
+
+        self._thread = threading.Thread(target=_reader, name="ai-bridge-audio-sideband", daemon=True)
+        self._thread.start()
+        return proc.poll() is None
+
+    def read_chunk_nowait(self) -> bytes | None:
+        if self._wasapi is not None:
+            try:
+                raw48_stereo = self._wasapi._q.get_nowait()
+            except queue.Empty:
+                return None
+            # Downmix 48kHz stereo -> 24kHz mono s16le for compact WebSocket sideband
+            mono_24k = _resample_s16_stereo(raw48_stereo, 48000, 2, self.sample_rate, self.samples_per_chunk)
+            samples = struct.unpack(f"<{self.samples_per_chunk * 2}h", mono_24k)
+            mono = [int((samples[i * 2] + samples[i * 2 + 1]) // 2) for i in range(self.samples_per_chunk)]
+            return struct.pack(f"<{len(mono)}h", *mono)
+        try:
+            return self._q.get_nowait()
+        except queue.Empty:
+            return None
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._wasapi is not None:
+            self._wasapi.stop()
+            self._wasapi = None
+        proc = self._proc
+        self._proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+        self._thread = None
