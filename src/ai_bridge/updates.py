@@ -57,14 +57,44 @@ def manifest_bytes(manifest: dict) -> bytes:
 
 def sign_manifest(manifest: dict, private_key_path: Path) -> str:
     _, _, serialization = _ed25519()
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+
     private = serialization.load_pem_private_key(Path(private_key_path).read_bytes(), password=None)
-    return base64.b64encode(private.sign(manifest_bytes(manifest))).decode()
+    payload = manifest_bytes(manifest)
+    if isinstance(private, rsa.RSAPrivateKey):
+        sig = private.sign(
+            payload,
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
+            hashes.SHA256(),
+        )
+    elif isinstance(private, ec.EllipticCurvePrivateKey):
+        sig = private.sign(payload, ec.ECDSA(hashes.SHA256()))
+    else:
+        sig = private.sign(payload)
+    return base64.b64encode(sig).decode()
+
 
 def verify_manifest(manifest: dict, signature_b64: str, public_key_path: Path) -> bool:
     _, _, serialization = _ed25519()
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+
     public = serialization.load_pem_public_key(Path(public_key_path).read_bytes())
+    payload = manifest_bytes(manifest)
     try:
-        public.verify(base64.b64decode(signature_b64), manifest_bytes(manifest))
+        sig = base64.b64decode(signature_b64)
+        if isinstance(public, rsa.RSAPublicKey):
+            public.verify(
+                sig,
+                payload,
+                padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
+                hashes.SHA256(),
+            )
+        elif isinstance(public, ec.EllipticCurvePublicKey):
+            public.verify(sig, payload, ec.ECDSA(hashes.SHA256()))
+        else:
+            public.verify(sig, payload)
         return True
     except Exception:
         return False
