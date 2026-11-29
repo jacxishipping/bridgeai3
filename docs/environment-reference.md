@@ -3,7 +3,7 @@
 > Generated from `src/ai_bridge/` and `agents/` by `scripts/generate_env_reference.py`.
 > Run `python scripts/generate_env_reference.py` after adding or removing configuration variables.
 
-Total documented variables: **147**
+Total documented variables: **153**
 
 ## Control plane & runtime
 
@@ -23,6 +23,9 @@ Total documented variables: **147**
 | `AI_BRIDGE_BROWSER_NETNS` | `''` | `src/ai_bridge/browser_isolation_os.py` |
 | `AI_BRIDGE_BROWSER_NETWORK_LOCKDOWN` | `'0'` | `src/ai_bridge/browser_tools.py` |
 | `AI_BRIDGE_BROWSER_REQUIRE_SANDBOX` | `''` | `src/ai_bridge/browser_isolation_os.py` |
+| `AI_BRIDGE_CA_BUNDLE` | `''` | `src/ai_bridge/screen_relay.py` |
+| `AI_BRIDGE_CLIENT_CERT` | `''` | `src/ai_bridge/screen_relay.py` |
+| `AI_BRIDGE_CLIENT_KEY` | `''` | `src/ai_bridge/screen_relay.py` |
 | `AI_BRIDGE_CONFIGURE_LOGGING` | `'1'` | `src/ai_bridge/control/app.py` |
 | `AI_BRIDGE_CONTROL_HOST` | — | `src/ai_bridge/control/__main__.py` |
 | `AI_BRIDGE_CONTROL_PORT` | `'8000'` | `src/ai_bridge/control/__main__.py` |
@@ -44,6 +47,7 @@ Total documented variables: **147**
 | `AI_BRIDGE_INSTALL_DIR` | `''` | `agents/macos/agent_main.py`, `agents/windows/agent_main.py` |
 | `AI_BRIDGE_JSON_LOGS` | `'1'` | `src/ai_bridge/logging_config.py` |
 | `AI_BRIDGE_LIBWEBRTC_E2E_VERIFIED` | `''` | `src/ai_bridge/control/desktop_capabilities.py`, `src/ai_bridge/native_encode.py` |
+| `AI_BRIDGE_MACOS_AUDIO_DEVICE` | `''` | `src/ai_bridge/desktop_audio.py` |
 | `AI_BRIDGE_MAX_TERMINAL_SESSIONS` | `'32'` | `src/ai_bridge/terminal_manager.py` |
 | `AI_BRIDGE_MAX_TRANSFER_BYTES` | — | `src/ai_bridge/tools/transfers.py` |
 | `AI_BRIDGE_NATIVE_DLL_SHA256` | `''` | `src/ai_bridge/screen_capture.py` |
@@ -174,6 +178,8 @@ Total documented variables: **147**
 
 | Variable | Observed default(s) | Referenced in |
 |---|---|---|
+| `AI_BRIDGE_GEMINI_API_KEY` | `''` | `src/ai_bridge/control/v1_routes.py` |
+| `AI_BRIDGE_GEMINI_LIVE_MODEL` | `'gemini-2.0-flash-live-001'` | `src/ai_bridge/control/live_vision.py` |
 | `AI_BRIDGE_M365_ALLOW_WRITE` | `'0'` | `src/ai_bridge/connectors/microsoft365.py` |
 | `AI_BRIDGE_M365_CLIENT_ID` | `''` | `src/ai_bridge/connectors/microsoft365.py` |
 | `AI_BRIDGE_M365_CLIENT_SECRET` | `''` | `src/ai_bridge/connectors/microsoft365.py` |
