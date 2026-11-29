@@ -93,6 +93,7 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIdx, setPaletteIdx] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
 
@@ -278,12 +279,17 @@ export default function App() {
 
   return (
     <div className="shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <div
         className={`mobile-sidebar-backdrop ${mobileNavOpen ? "open" : ""}`}
+        aria-hidden="true"
         onClick={() => setMobileNavOpen(false)}
       />
 
-      <aside className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`}>
+      <aside className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
         <div
           style={{
             display: "flex",
@@ -293,6 +299,7 @@ export default function App() {
           }}
         >
           <div
+            aria-hidden="true"
             style={{
               width: 28,
               height: 28,
@@ -321,7 +328,7 @@ export default function App() {
           {groups.map((grp) => (
             <div key={grp}>
               <div className="nav-group-label">{t(locale, `nav.group.${grp}`, grp)}</div>
-              <nav style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <nav aria-label={grp} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 {NAV_ITEMS.filter((n) => n.group === grp).map((item) => {
                   const Icon = item.icon;
                   const active = item.id === section;
@@ -329,17 +336,19 @@ export default function App() {
                     <button
                       key={item.id}
                       type="button"
+                      aria-current={active ? "page" : undefined}
                       className={`nav-item ${active ? "active" : ""}`}
                       onClick={() => {
                         setSection(item.id);
                         setMobileNavOpen(false);
                       }}
                     >
-                      <Icon size={15} />
+                      <Icon size={15} aria-hidden="true" />
                       <span>{t(locale, `nav.${item.id}`, item.label)}</span>
                       {item.id === "security" && pendingCount > 0 && (
                         <span
                           className="mono"
+                          aria-label={`${pendingCount} pending approvals`}
                           style={{
                             marginInlineStart: "auto",
                             fontSize: 10.5,
@@ -360,9 +369,10 @@ export default function App() {
           ))}
         </div>
 
-        <div
-          className="surface surface-lift"
-          style={{ padding: 12, marginTop: 14, cursor: "pointer" }}
+        <button
+          type="button"
+          className="surface surface-lift sidebar-status-btn"
+          aria-label="Open Control Plane settings"
           onClick={() => {
             setSection("settings");
             setMobileNavOpen(false);
@@ -379,7 +389,7 @@ export default function App() {
             <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
               {t(locale, "status.controlLink")}
             </span>
-            <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            <span className="mono tnum" style={{ fontSize: 11, color: "var(--text-muted)" }}>
               {latencyMs !== null ? `${latencyMs} ms` : "—"}
             </span>
           </div>
@@ -395,7 +405,7 @@ export default function App() {
                     : t(locale, "status.connecting")
             }
           />
-        </div>
+        </button>
       </aside>
 
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
@@ -405,12 +415,14 @@ export default function App() {
               size="icon"
               className="mobile-menu-btn"
               aria-label="Open menu"
+              aria-expanded={mobileNavOpen}
               onClick={() => setMobileNavOpen(true)}
             >
-              <Menu size={16} />
+              <Menu size={16} aria-hidden="true" />
             </Button>
 
             <nav
+              aria-label="Breadcrumb"
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -425,10 +437,11 @@ export default function App() {
               }}
             >
               <span className="breadcrumb-prefix">AI Bridge</span>
-              <span className="breadcrumb-prefix">/</span>
+              <span className="breadcrumb-prefix" aria-hidden="true">/</span>
               <span className="breadcrumb-prefix">{activeNav.group}</span>
-              <span className="breadcrumb-prefix">/</span>
+              <span className="breadcrumb-prefix" aria-hidden="true">/</span>
               <span
+                aria-current="page"
                 style={{
                   fontWeight: 500,
                   color: "var(--text-primary)",
@@ -486,20 +499,29 @@ export default function App() {
 
             <Button
               size="sm"
+              aria-label="Open quick jump command palette"
+              title="Quick Jump (Ctrl+K)"
               onClick={() => {
                 setPaletteQuery("");
+                setPaletteIdx(0);
                 setPaletteOpen(true);
               }}
             >
-              <Command size={13} />
+              <Command size={13} aria-hidden="true" />
               <span className="mono cmd-kbd" style={{ fontSize: 11 }}>
                 Ctrl+K
               </span>
             </Button>
 
-            <Button size="icon" title="Refresh telemetry" onClick={() => void refreshAll(false)}>
+            <Button
+              size="icon"
+              aria-label="Refresh telemetry"
+              title="Refresh telemetry"
+              onClick={() => void refreshAll(false)}
+            >
               <RefreshCw
                 size={14}
+                aria-hidden="true"
                 style={{
                   transition: "transform 0.4s ease",
                   transform: refreshSpin ? "rotate(360deg)" : "rotate(0deg)",
@@ -507,8 +529,13 @@ export default function App() {
               />
             </Button>
 
-            <Button size="icon" title="Toggle light / dark" onClick={toggleTheme}>
-              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+            <Button
+              size="icon"
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
             </Button>
 
             <DropdownMenu
@@ -545,7 +572,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="main-content">
+        <main id="main-content" tabIndex={-1} className="main-content">
           {pollError && (
             <div style={{ marginBottom: 16 }}>
               <StateBanner
@@ -668,29 +695,61 @@ export default function App() {
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <input
             type="text"
+            aria-label="Filter commands"
             className="field"
             autoFocus
-            placeholder="Jump to view or action..."
+            placeholder="Jump to view or action (↑/↓ + Enter)..."
             value={paletteQuery}
-            onChange={(e) => setPaletteQuery(e.target.value)}
+            onChange={(e) => {
+              setPaletteQuery(e.target.value);
+              setPaletteIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setPaletteIdx((i) => (paletteCommands.length ? (i + 1) % paletteCommands.length : 0));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setPaletteIdx((i) =>
+                  paletteCommands.length ? (i - 1 + paletteCommands.length) % paletteCommands.length : 0,
+                );
+              } else if (e.key === "Enter" && paletteCommands.length > 0) {
+                e.preventDefault();
+                const target = paletteCommands[Math.min(paletteIdx, paletteCommands.length - 1)];
+                setPaletteOpen(false);
+                target.run();
+              }
+            }}
           />
-          <div style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: 340, overflowY: "auto" }}>
-            {paletteCommands.map((cmd) => (
-              <button
-                key={cmd.id}
-                type="button"
-                className="nav-item"
-                onClick={() => {
-                  setPaletteOpen(false);
-                  cmd.run();
-                }}
-              >
-                <span style={{ flex: 1 }}>{cmd.label}</span>
-                <span className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
-                  {cmd.meta}
-                </span>
-              </button>
-            ))}
+          <div role="listbox" aria-label="Quick jump commands" style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: 340, overflowY: "auto" }}>
+            {paletteCommands.length === 0 ? (
+              <div style={{ padding: "18px 8px", textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
+                No matching views or actions.
+              </div>
+            ) : (
+              paletteCommands.map((cmd, idx) => {
+                const selected = idx === Math.min(paletteIdx, paletteCommands.length - 1);
+                return (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`nav-item ${selected ? "active" : ""}`}
+                    onMouseEnter={() => setPaletteIdx(idx)}
+                    onClick={() => {
+                      setPaletteOpen(false);
+                      cmd.run();
+                    }}
+                  >
+                    <span style={{ flex: 1 }}>{cmd.label}</span>
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                      {cmd.meta}
+                    </span>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
       </Modal>

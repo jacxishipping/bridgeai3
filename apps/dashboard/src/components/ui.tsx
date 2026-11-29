@@ -164,17 +164,22 @@ export function UnderlineTabs<T extends string>({
   onChange: (next: T) => void;
 }) {
   return (
-    <div className="tab-bar">
-      {tabs.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          className={`tab-underline ${tab.id === value ? "active" : ""}`}
-          onClick={() => onChange(tab.id)}
-        >
-          {tab.label}
-        </button>
-      ))}
+    <div className="tab-bar" role="tablist">
+      {tabs.map((tab) => {
+        const active = tab.id === value;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`tab-underline ${active ? "active" : ""}`}
+            onClick={() => onChange(tab.id)}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -404,6 +409,7 @@ export function Accordion({
           >
             <button
               type="button"
+              aria-expanded={isOpen}
               onClick={() => setOpenIdx(isOpen ? null : idx)}
               style={{
                 width: "100%",
@@ -521,18 +527,34 @@ export function DropdownMenu({
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    };
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   return (
     <div ref={wrapRef} style={{ position: "relative" }}>
-      <Button size="sm" onClick={() => setOpen((o) => !o)}>
+      <Button
+        size="sm"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
         <span>{label}</span>
-        <ChevronDown size={13} />
+        <ChevronDown size={13} aria-hidden="true" />
       </Button>
       {open && (
         <div
+          role="menu"
+          aria-label={label}
           className="surface modal-card"
           style={{
             position: "absolute",
@@ -548,6 +570,7 @@ export function DropdownMenu({
             entry.type === "divider" ? (
               <div
                 key={`div-${idx}`}
+                role="separator"
                 style={{
                   margin: "5px 4px",
                   borderTop: "1px solid var(--border-hair)",
@@ -557,6 +580,7 @@ export function DropdownMenu({
               <button
                 key={entry.label}
                 type="button"
+                role="menuitem"
                 className={`nav-item ${entry.danger ? "status-err" : ""}`}
                 onClick={() => {
                   setOpen(false);
@@ -688,11 +712,15 @@ export function Modal({
 }) {
   useEffect(() => {
     if (!open) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      prevFocused?.focus?.();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -721,7 +749,7 @@ export function Modal({
           }}
         >
           <span style={{ fontSize: 14, fontWeight: 600 }}>{title}</span>
-          <Chip onClick={onClose}>Esc</Chip>
+          <Chip onClick={onClose} aria-label="Close dialog">Esc</Chip>
         </div>
         {children}
       </div>
