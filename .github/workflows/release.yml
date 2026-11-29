@@ -258,7 +258,7 @@ jobs:
 
   bundle-screen-relay:
     name: Bundle native screen-relay engine (${{ matrix.os }})
-    if: inputs.bundle_screen_relay != false
+    if: github.event_name != 'workflow_dispatch' || inputs.bundle_screen_relay != false
     # Upstream vercel-labs/screen-relay builds never block core release publish if upstream changes transiently.
     continue-on-error: true
     strategy:
