@@ -355,5 +355,6 @@ jobs:
             -o -name "relay-engine-*" \
           \) -exec cp {} upload/ \;
           gh release create "${GITHUB_REF_NAME}" upload/* \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "AI Bridge ${GITHUB_REF_NAME}" \
             --generate-notes
