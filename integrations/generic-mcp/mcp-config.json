@@ -6,7 +6,12 @@
       "env": { "AI_BRIDGE_WORKSPACE": "/home/YOUR_USER/ai-bridge-workspace" }
     },
     "ai-bridge-remote": {
-      "url": "https://your-control-plane.example/mcp"
+      "url": "https://your-control-plane.example/mcp",
+      "authorizationUrl": "https://your-control-plane.example/oauth/authorize",
+      "tokenUrl": "https://your-control-plane.example/oauth/token",
+      "clientId": "REPLACE_AFTER_OAUTH_REGISTER",
+      "scopes": ["offline_access", "mcp", "read"],
+      "pkce": true
     }
   }
 }

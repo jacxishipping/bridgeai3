@@ -1018,6 +1018,14 @@ def create_app(
         using it may address any tenant explicitly via
         resolve_request_tenant. When admin_token is None the resolved
         control-plane token is used, matching require_role's behaviour.
+
+        A third path accepts an OAuth access token minted by the gateway
+        (ChatGPT Actions, Claude, Gemini, MCP clients). Without this those
+        clients completed the OAuth dance and then got 401 on every REST
+        call, because only /mcp consulted the gateway. The token's OAuth
+        scope maps onto a control-plane role and the client stays scoped to
+        tenant "default" unless it was granted the `admin` scope, which the
+        approving admin sees and sets at consent time.
         """
         bearer = None
         if authorization and authorization.strip().lower().startswith("bearer "):
@@ -1033,7 +1041,43 @@ def create_app(
                     return user["username"], user["role"], task_service_mod.user_tenant(conn, user["username"]), False
         if eff_admin_token and app.state.legacy_admin_enabled and eff_admin and hmac.compare_digest(eff_admin, eff_admin_token):
             return "admin-token", "admin", "default", True
+        # OAuth gateway tokens last: session and admin credentials above are
+        # stronger and must keep precedence. Nothing here is on by accident —
+        # the gateway only returns ok=True for a live, unrevoked access token.
+        if bearer:
+            identity = _verify_oauth_bearer(bearer)
+            if identity:
+                scope = str(identity.get("scope") or "")
+                client_id = str(identity.get("client_id") or "oauth")
+                role = _role_for_oauth_scope(scope)
+                # `admin` scope is fleet-wide and was granted by an approving
+                # admin on the consent screen; everything else is tenant-local.
+                is_fleet_wide = "admin" in scope.split()
+                return f"oauth:{client_id}", role, "default", is_fleet_wide
         raise HTTPException(status_code=401, detail="Authentication required.")
+
+    def _verify_oauth_bearer(bearer: str):
+        """Ask the OAuth gateway whether this bearer is a live access token.
+
+        Uses the in-process hook when the gateway is embedded (see
+        control.combined), else the gateway's /internal/verify. Returns the
+        identity dict or None; never raises.
+        """
+        try:
+            from ..device_routing import verify_oauth_identity
+
+            return verify_oauth_identity(bearer)
+        except Exception:  # noqa: BLE001 - an unverifiable token is not OAuth
+            return None
+
+    def _role_for_oauth_scope(scope: str) -> str:
+        """Map an OAuth scope set onto a control-plane role."""
+        parts = set((scope or "").split())
+        if "admin" in parts:
+            return "admin"
+        if "write" in parts or "mcp" in parts:
+            return "operator"
+        return "viewer"
 
     def auth_context(x_admin_token=None, x_session_token=None, authorization=None, admin_token=None):
         """Return (actor, role). Session tokens outrank the legacy admin token."""

@@ -69,7 +69,7 @@ def _load_oauth_gateway():
 def _install_inprocess_verify(gateway) -> None:
     def hook(bearer_token: str) -> dict:
         if gateway.admin_ok(bearer_token):
-            return {"ok": True, "device_id": None}
+            return {"ok": True, "device_id": None, "client_id": "admin-token", "scope": "admin"}
         conn = gateway.connect()
         try:
             row = conn.execute(
@@ -86,7 +86,12 @@ def _install_inprocess_verify(gateway) -> None:
             row_keys = row.keys() if hasattr(row, "keys") else []
             tok_dev = row["device_id"] if "device_id" in row_keys and row["device_id"] else None
             device_id = tok_dev or (crow["device_id"] if crow else None) or None
-            return {"ok": True, "device_id": device_id, "client_id": row["client_id"]}
+            return {
+                "ok": True,
+                "device_id": device_id,
+                "client_id": row["client_id"],
+                "scope": row["scope"] or "",
+            }
         finally:
             conn.close()
 
