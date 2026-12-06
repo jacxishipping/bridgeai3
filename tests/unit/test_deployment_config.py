@@ -416,7 +416,14 @@ class TestPinnedDependencies(unittest.TestCase):
 
     def test_dockerfile_prod_installs_pinned_prod_extra(self):
         text = _read(DOCKERFILE_PROD)
-        self.assertIn("-e .[prod]", text, "Dockerfile.prod must install pyproject [prod]")
+        # [live-vision] joined [prod]: av/Pillow are required by the server-side
+        # H.264 decoder that Gemini screen analysis uses, and they are optional
+        # extras so the image must name them explicitly.
+        self.assertRegex(
+            text,
+            r"-e\s+\"\.\[(?:prod,live-vision|live-vision,prod)\]\"",
+            "Dockerfile.prod must install pyproject [prod] together with [live-vision]",
+        )
         self.assertNotIn("prometheus-client>=", text)
         self.assertNotIn("psycopg[binary]>=", text)
         self.assertNotIn('pip install --no-cache-dir gunicorn', text)
