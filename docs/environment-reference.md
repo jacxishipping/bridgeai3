@@ -40,7 +40,7 @@ Total documented variables: **153**
 | `AI_BRIDGE_EMBED_MCP` | `''` | `src/ai_bridge/control/combined.py` |
 | `AI_BRIDGE_ENABLE_LEGACY_ADMIN_TOKEN` | `''`, `'0'` | `src/ai_bridge/control/app.py`, `src/ai_bridge/control/auth.py` |
 | `AI_BRIDGE_FIRECRAWL_API_KEY` | `''` | `src/ai_bridge/connectors/firecrawl.py` |
-| `AI_BRIDGE_GATEWAY_VERIFY_URL` | `'http://127.0.0.1:8002/internal/verify'` | `src/ai_bridge/control/combined.py`, `src/ai_bridge/server.py` |
+| `AI_BRIDGE_GATEWAY_VERIFY_URL` | `'http://127.0.0.1:8002/internal/verify'` | `src/ai_bridge/control/combined.py`, `src/ai_bridge/device_routing.py`, `src/ai_bridge/server.py` |
 | `AI_BRIDGE_GIT_COMMIT` | `''` | `agents/common/poller.py` |
 | `AI_BRIDGE_HTTP` | — | `src/ai_bridge/server.py` |
 | `AI_BRIDGE_ICE_SERVERS` | `''` | `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/webrtc_stream.py` |

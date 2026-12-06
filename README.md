@@ -1,6 +1,6 @@
 # AI Bridge — Universal AI-to-Computer Control Platform (v0.3.0)
 
-[![CI](https://github.com/jacxishipping/ai-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/jacxishipping/ai-bridge/actions/workflows/ci.yml)
+[![CI](https://github.com/jacxishipping/bridgeai3/actions/workflows/ci.yml/badge.svg)](https://github.com/jacxishipping/bridgeai3/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![.NET 9 WPF](https://img.shields.io/badge/.NET-9.0%20WPF-512BD4.svg)](apps/windows-client/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -104,7 +104,7 @@ All Release 4 capabilities are gated via `AI_BRIDGE_FEATURE_<NAME>=1|0` and trac
 Requires **Python 3.11+** and **Node.js 20+**.
 
 ```bash
-git clone https://github.com/jacxishipping/ai-bridge.git
+git clone https://github.com/jacxishipping/bridgeai3.git
 cd ai-bridge
 python -m venv .venv
 
@@ -177,7 +177,7 @@ python agents/macos/agent_main.py --control-url http://127.0.0.1:8000 --device-t
 **1-Command Bare-Server Linux Install:**
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/jacxishipping/ai-bridge/main/magic-install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/jacxishipping/bridgeai3/main/magic-install.sh | sudo bash
 ```
 
 **AWS Production Stack (EC2 + RDS + Redis + ALB):** See [deployment/aws/README.md](deployment/aws/README.md).

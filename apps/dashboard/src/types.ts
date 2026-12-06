@@ -9,9 +9,12 @@ export type NavSection =
   | "workflows"
   | "fleetops"
   | "security"
+  | "incidents"
   | "audit"
   | "connections"
   | "settings";
+
+export type Density = "compact" | "normal";
 
 export interface AuthSession {
   mode: "session" | "admin_token";
@@ -281,6 +284,7 @@ export interface PolicyState {
   desktop_enabled?: boolean;
   max_tier_unattended: number;
   allowed_apps?: string[];
+  allowed_services?: string[];
   note?: string;
 }
 

@@ -123,6 +123,21 @@ def pinned_checkout_command(sha: str) -> str:
     )
 
 
+def remote_shell_command(
+    cmd: str, *, app_dir: str = DEFAULT_APP_DIR, cwd: str | None = None
+) -> str:
+    """Compose the remote shell line for :func:`run_remote`.
+
+    Returns ``cd <workdir> && <cmd>``, where ``workdir`` is ``cwd`` when
+    given and ``app_dir`` otherwise. Pass ``cwd=""`` to skip the ``cd`` —
+    first-time bootstrap steps need that, because the default
+    ``cd <APP_DIR>`` aborts on a fresh host where the app dir does not
+    exist yet (including on the step that would create it).
+    """
+    workdir = app_dir if cwd is None else cwd
+    return f"cd {workdir} && {cmd}" if workdir else cmd
+
+
 def run_remote(
     step: str,
     cmd: str,
@@ -132,21 +147,26 @@ def run_remote(
     ssm_instance_id: str = "",
     app_dir: str = DEFAULT_APP_DIR,
     aws_region: str = DEFAULT_AWS_REGION,
+    cwd: str | None = None,
 ) -> None:
-    """Run ``cmd`` on the remote host (``cd <app_dir> && <cmd>``) and fail fast.
+    """Run ``cmd`` on the remote host and fail fast.
 
-    SSM (``AWS-RunShellScript``) when ``ssm_instance_id`` is set, else SSH
-    with ``key``. Prints the step and the command, streams stdout, and
-    exits the process on a non-zero remote exit — identical semantics to
-    the runner both deploy scripts used to duplicate.
+    The command runs as ``cd <workdir> && <cmd>`` (see
+    :func:`remote_shell_command`): SSM (``AWS-RunShellScript``) when
+    ``ssm_instance_id`` is set, else SSH with ``key``. Prints the step and
+    the command, streams stdout, and exits the process on a non-zero
+    remote exit — identical semantics to the runner both deploy scripts
+    used to duplicate. Pass ``cwd=""`` to skip the ``cd`` prefix entirely
+    (bootstrap steps that must run before ``app_dir`` exists).
     """
     print(f"\n=== {step} ===\n$ {cmd}")
+    remote_cmd = remote_shell_command(cmd, app_dir=app_dir, cwd=cwd)
     if ssm_instance_id:
         ssm_cmd = [
             "aws", "ssm", "send-command",
             "--instance-ids", ssm_instance_id,
             "--document-name", "AWS-RunShellScript",
-            "--parameters", f"commands=['cd {app_dir} && {cmd}']",
+            "--parameters", f"commands=['{remote_cmd}']",
             "--region", aws_region,
             "--output", "text",
         ]
@@ -158,7 +178,7 @@ def run_remote(
                 "or set AI_BRIDGE_SSM_INSTANCE_ID for SSM."
             )
         ssh = ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-i", key, host,
-               f"cd {app_dir} && {cmd}"]
+               remote_cmd]
         # encoding="utf-8" + replace: Windows cp1252 readers blow up on
         # docker/apt build logs that contain non-ASCII bytes.
         proc = subprocess.run(

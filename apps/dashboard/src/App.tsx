@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   Cable,
   Command,
   FileSearch,
@@ -26,12 +27,15 @@ import type {
   ApprovalRecord,
   AuditRecord,
   AuthSession,
+  Density,
   DeviceRecord,
   FleetTelemetrySummary,
+  IncidentInboxResponse,
   NavSection,
   TaskRecord,
   ThemeMode,
 } from "./types";
+import type { Sample } from "./components/TimeSeriesChart";
 import {
   Button,
   DropdownMenu,
@@ -41,6 +45,9 @@ import {
   StatusBadge,
   ToastBanner,
 } from "./components/ui";
+import { FreshnessReadout } from "./components/Freshness";
+import { useStaleness, usePageHidden } from "./lib/useStaleness";
+import { useGoChords } from "./lib/useHotkeys";
 import {
   applyLocaleDocument,
   loadStoredLocale,
@@ -49,6 +56,7 @@ import {
   type Locale,
 } from "./i18n";
 import { SignInView } from "./views/SignInView";
+import { IncidentsView } from "./views/IncidentsView";
 import { OverviewView } from "./views/OverviewView";
 import { FleetView } from "./views/FleetView";
 import { TerminalView } from "./views/TerminalView";
@@ -68,13 +76,14 @@ const NAV_ITEMS: Array<{
   icon: typeof Activity;
 }> = [
   { group: "Core", id: "overview", label: "Overview", icon: Activity },
-  { group: "Core", id: "devices", label: "Fleet & Device 360", icon: Server },
+  { group: "Core", id: "devices", label: "Fleet & Devices", icon: Server },
   { group: "Core", id: "terminal", label: "Live Terminal", icon: Terminal },
   { group: "Core", id: "desktop", label: "Live Desktop", icon: Monitor },
   { group: "Automation", id: "tasks", label: "Task Explorer", icon: ListChecks },
   { group: "Automation", id: "workflows", label: "Workflows & Agents", icon: GitBranch },
   { group: "Automation", id: "fleetops", label: "Fleet Ops & Cron", icon: Radio },
   { group: "Governance", id: "security", label: "Security & Policy", icon: Shield },
+  { group: "Governance", id: "incidents", label: "Incidents", icon: AlertTriangle },
   { group: "Governance", id: "audit", label: "Audit & Logs", icon: FileSearch },
   { group: "Platform", id: "connections", label: "Connections & MCP", icon: Cable },
   { group: "Platform", id: "settings", label: "Admin & Settings", icon: Settings },
@@ -108,10 +117,20 @@ export default function App() {
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [audit, setAudit] = useState<AuditRecord[]>([]);
   const [telemetry, setTelemetry] = useState<FleetTelemetrySummary | null>(null);
+  const [incidents, setIncidents] = useState<IncidentInboxResponse | null>(null);
   const [inspectedDevice, setInspectedDevice] = useState<DeviceRecord | null>(null);
   const [inspectedTraceId, setInspectedTraceId] = useState<string>("");
   const [tenantOptions, setTenantOptions] = useState<string[]>([]);
   const [activeTenant, setActiveTenant] = useState<string>(() => session?.tenant || "default");
+  const [lastOkAt, setLastOkAt] = useState<number | null>(null);
+  const [density, setDensity] = useState<Density>(() =>
+    (localStorage.getItem("aibridge.density") as Density) === "compact" ? "compact" : "normal",
+  );
+  /** Real samples with timestamps. The x-axis is wall clock, never an index. */
+  const [liveSamples, setLiveSamples] = useState<Sample[]>([]);
+
+  const hidden = usePageHidden();
+  const freshness = useStaleness(lastOkAt, 12000);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -129,6 +148,14 @@ export default function App() {
     saveStoredLocale(locale);
   }, [locale]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("aibridge.density", density);
+    } catch {
+      /* storage blocked */
+    }
+  }, [density]);
+
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next = prev === "dark" ? "light" : "dark";
@@ -143,7 +170,7 @@ export default function App() {
       if (initial) setLoading(true);
       setRefreshSpin(true);
       try {
-        const [healthRes, devList, taskList, approvalList, auditList, fleetTel] =
+        const [healthRes, devList, taskList, approvalList, auditList, fleetTel, incInbox] =
           await Promise.all([
             api.pingHealth(session.controlUrl),
             api.listDevices(),
@@ -151,15 +178,32 @@ export default function App() {
             api.listApprovals().catch(() => [] as ApprovalRecord[]),
             api.listAudit().catch(() => [] as AuditRecord[]),
             api.getFleetTelemetry().catch(() => null),
+            api.listIncidents(false).catch(() => null),
           ]);
+        const okAt = Date.now();
         setLatencyMs(healthRes.latencyMs);
         setPollError(null);
+        setLastOkAt(okAt);
         setEmergencyStop(Boolean(healthRes.data.emergency_stop));
         setDevices(devList);
         setTasks(taskList);
         setApprovals(approvalList);
         setAudit(auditList);
         setTelemetry(fleetTel);
+        setIncidents(incInbox);
+        if (fleetTel) {
+          // Record one real sample per poll. Real timestamps, no synthesis.
+          setLiveSamples((prev) => {
+            const next = prev.concat({
+              t: okAt,
+              values: {
+                cpu: typeof fleetTel.avg_cpu_percent === "number" ? fleetTel.avg_cpu_percent : null,
+                mem: typeof fleetTel.avg_memory_percent === "number" ? fleetTel.avg_memory_percent : null,
+              },
+            });
+            return next.length > 240 ? next.slice(next.length - 240) : next;
+          });
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Refresh error";
         if (msg.includes("401") || msg.toLowerCase().includes("session") || msg.toLowerCase().includes("token")) {
@@ -208,12 +252,30 @@ export default function App() {
 
   useEffect(() => {
     if (!session) return;
+    // Polling is suspended while the tab is hidden. Burning requests against
+    // an offscreen tab is wasted work and it lies about freshness.
+    if (hidden) return;
     void refreshAll(true);
     const id = window.setInterval(() => {
       void refreshAll(false);
     }, 12000);
     return () => window.clearInterval(id);
-  }, [session, refreshAll, activeTenant]);
+  }, [session, refreshAll, activeTenant, hidden]);
+
+  // G-then-key chords. The topbar advertises these, so they have to be real.
+  useGoChords(
+    {
+      f: () => setSection("devices"),
+      t: () => setSection("terminal"),
+      s: () => setSection("security"),
+      o: () => setSection("overview"),
+      a: () => setSection("audit"),
+      i: () => setSection("incidents"),
+      k: () => setSection("tasks"),
+      d: () => setSection("desktop"),
+    },
+    { enabled: Boolean(session) },
+  );
 
   // Ctrl+K / Cmd+K Quick Jump Shortcut
   useEffect(() => {
@@ -266,9 +328,40 @@ export default function App() {
     },
     {
       id: "act-refresh",
-      label: "Refresh Fleet Telemetry",
+      label: "Refresh fleet telemetry",
       meta: "Action",
       run: () => void refreshAll(false),
+    },
+    {
+      id: "act-density",
+      label: `Switch to ${density === "compact" ? "Normal" : "Compact"} density`,
+      meta: "Appearance",
+      run: () => setDensity((d) => (d === "compact" ? "normal" : "compact")),
+    },
+    {
+      id: "act-failed",
+      label: "Show failed tasks",
+      meta: "Action",
+      run: () => {
+        setSection("tasks");
+        showToast("Task Explorer — filter for failed to narrow the list");
+      },
+    },
+    {
+      id: "act-incidents",
+      label: `Open incident inbox (${incidents?.count ?? 0} open)`,
+      meta: "Action",
+      run: () => setSection("incidents"),
+    },
+    {
+      id: "act-trace",
+      label: "Look up a trace ID",
+      meta: "Action",
+      run: () => {
+        setInspectedTraceId("");
+        setSection("audit");
+        showToast("Audit — use Trace Viewer to look up a correlation ID");
+      },
     },
   ].filter(
     (c) =>
@@ -290,45 +383,27 @@ export default function App() {
       />
 
       <aside className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: "2px 8px 16px",
-          }}
-        >
-          <div
-            aria-hidden="true"
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 8,
-              background: "var(--accent)",
-              color: "#fff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontWeight: 600,
-              fontSize: 12,
-              flexShrink: 0,
-            }}
-          >
-            AI
+        <div className="sidebar-brand">
+          <div className="sidebar-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+              <path d="M2 11h12" />
+              <path d="M4 11V7" />
+              <path d="M8 11V5" />
+              <path d="M12 11V7" />
+              <path d="M2 7c2-3 4-3 6 0 2 3 4 3 6 0" />
+            </svg>
           </div>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.2 }}>AI Bridge</div>
-            <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
-              Control Plane v0.3.0
-            </div>
+            <div className="sidebar-name">AI Bridge</div>
+            <div className="sidebar-meta mono">Control Plane v0.3.0</div>
           </div>
         </div>
 
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="nav-stack">
           {groups.map((grp) => (
             <div key={grp}>
               <div className="nav-group-label">{t(locale, `nav.group.${grp}`, grp)}</div>
-              <nav aria-label={grp} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <nav className="nav-list" aria-label={grp}>
                 {NAV_ITEMS.filter((n) => n.group === grp).map((item) => {
                   const Icon = item.icon;
                   const active = item.id === section;
@@ -343,20 +418,14 @@ export default function App() {
                         setMobileNavOpen(false);
                       }}
                     >
-                      <Icon size={15} aria-hidden="true" />
+                      <span className="nav-icon">
+                        <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                      </span>
                       <span>{t(locale, `nav.${item.id}`, item.label)}</span>
                       {item.id === "security" && pendingCount > 0 && (
                         <span
-                          className="mono"
+                          className="mono nav-count"
                           aria-label={`${pendingCount} pending approvals`}
-                          style={{
-                            marginInlineStart: "auto",
-                            fontSize: 10.5,
-                            padding: "1px 6px",
-                            borderRadius: 999,
-                            background: "rgba(245,158,11,0.16)",
-                            color: "var(--amber)",
-                          }}
                         >
                           {pendingCount}
                         </span>
@@ -369,27 +438,19 @@ export default function App() {
           ))}
         </div>
 
+        {/* Signature: a 6px lamp + mono latency readout, wherever a connection is named. */}
         <button
           type="button"
-          className="surface surface-lift sidebar-status-btn"
+          className="link-stat"
           aria-label="Open Control Plane settings"
           onClick={() => {
             setSection("settings");
             setMobileNavOpen(false);
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 4,
-            }}
-          >
-            <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-              {t(locale, "status.controlLink")}
-            </span>
-            <span className="mono tnum" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+          <div className="link-stat-row">
+            <span className="link-stat-label">{t(locale, "status.controlLink")}</span>
+            <span className="link-stat-value mono tnum">
               {latencyMs !== null ? `${latencyMs} ms` : "—"}
             </span>
           </div>
@@ -460,7 +521,7 @@ export default function App() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 6,
-                fontSize: 11.5,
+                fontSize: 12,
                 color: "var(--text-muted)",
               }}
               title={
@@ -497,10 +558,12 @@ export default function App() {
               </select>
             </label>
 
+            <FreshnessReadout state={freshness} label={t(locale, "status.updated", "Updated")} />
+
             <Button
               size="sm"
               aria-label="Open quick jump command palette"
-              title="Quick Jump (Ctrl+K)"
+              title="Quick jump (Ctrl+K)"
               onClick={() => {
                 setPaletteQuery("");
                 setPaletteIdx(0);
@@ -508,9 +571,7 @@ export default function App() {
               }}
             >
               <Command size={13} aria-hidden="true" />
-              <span className="mono cmd-kbd" style={{ fontSize: 11 }}>
-                Ctrl+K
-              </span>
+              <span className="kbd cmd-kbd" aria-hidden="true">Ctrl K</span>
             </Button>
 
             <Button
@@ -541,9 +602,11 @@ export default function App() {
             <DropdownMenu
               label={session.username}
               items={[
-                { label: "Fleet & Device 360", shortcut: "G F", onClick: () => setSection("devices") },
+                { label: "Fleet & Devices", shortcut: "G F", onClick: () => setSection("devices") },
                 { label: "Live Terminal", shortcut: "G T", onClick: () => setSection("terminal") },
                 { label: "Security & Policy", shortcut: "G S", onClick: () => setSection("security") },
+                { label: "Incidents", shortcut: "G I", onClick: () => setSection("incidents") },
+                { label: "Audit & Logs", shortcut: "G A", onClick: () => setSection("audit") },
                 { type: "divider" },
                 {
                   label: emergencyStop ? "Clear Emergency Stop" : "Emergency Stop",
@@ -604,6 +667,10 @@ export default function App() {
               telemetry={telemetry}
               latencyMs={latencyMs}
               emergencyStop={emergencyStop}
+              liveSamples={liveSamples}
+              freshness={freshness}
+              density={density}
+              incidentCount={incidents?.count ?? 0}
               onNavigate={setSection}
               onInspectDevice={(dev) => {
                 setInspectedDevice(dev);
@@ -646,8 +713,25 @@ export default function App() {
               approvals={approvals}
               audit={audit}
               devices={devices}
+              density={density}
               onRefresh={() => refreshAll(false)}
               onToast={showToast}
+            />
+          ) : section === "incidents" ? (
+            <IncidentsView
+              api={api}
+              inbox={incidents}
+              density={density}
+              onRefresh={() => refreshAll(false)}
+              onToast={showToast}
+              onInspectDevice={(dev) => {
+                setInspectedDevice(dev);
+                setSection("devices");
+              }}
+              onInspectTrace={(traceId) => {
+                setInspectedTraceId(traceId);
+                setSection("audit");
+              }}
             />
           ) : section === "audit" ? (
             <AuditLogsView
@@ -664,6 +748,8 @@ export default function App() {
               session={session}
               theme={theme}
               locale={locale}
+              density={density}
+              onDensityChange={setDensity}
               emergencyStop={emergencyStop}
               onToggleTheme={toggleTheme}
               onLocaleChange={(next) => {
@@ -688,7 +774,7 @@ export default function App() {
 
       <Modal
         open={paletteOpen}
-        title="Quick Jump (Ctrl+K)"
+        title="Quick jump"
         onClose={() => setPaletteOpen(false)}
         maxWidth={440}
       >
@@ -698,7 +784,7 @@ export default function App() {
             aria-label="Filter commands"
             className="field"
             autoFocus
-            placeholder="Jump to view or action (↑/↓ + Enter)..."
+            placeholder="Jump to view or action"
             value={paletteQuery}
             onChange={(e) => {
               setPaletteQuery(e.target.value);
@@ -743,7 +829,7 @@ export default function App() {
                     }}
                   >
                     <span style={{ flex: 1 }}>{cmd.label}</span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       {cmd.meta}
                     </span>
                   </button>

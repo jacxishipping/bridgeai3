@@ -15,7 +15,6 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  Sparkles,
   Volume2,
   VolumeX,
   Wifi,
@@ -30,6 +29,7 @@ import type {
   PolicyState,
 } from "../types";
 import { Button, Chip, StateBanner, StatusBadge, SurfaceCard } from "../components/ui";
+import { ArmedBanner, SessionStatePanel } from "../components/SessionState";
 import {
   NSL1_MSG_CLIPBOARD,
   NSL1_MSG_CURSOR,
@@ -1135,9 +1135,9 @@ export function DesktopView({
       top: `${topPct}%`,
       width: `${widthPct}%`,
       height: `${heightPct}%`,
-      border: "2px solid #22d3ee",
-      background: "rgba(34, 211, 238, 0.14)",
-      boxShadow: "0 0 0 1px rgba(15, 23, 42, 0.8), 0 0 14px rgba(34, 211, 238, 0.45)",
+      border: "2px solid var(--accent)",
+      background: "var(--accent-ring)",
+      boxShadow: "none",
       borderRadius: 4,
       pointerEvents: "none",
       zIndex: 6,
@@ -1183,10 +1183,10 @@ export function DesktopView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Live Desktop Studio
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Policy-gated live desktop console — Screen Relay WebCodecs, WebRTC H.264, or JPEG with optional Gemini Live Vision.
           </p>
         </div>
@@ -1249,25 +1249,41 @@ export function DesktopView({
         </div>
       </div>
 
-      {(streaming || controlArmed) && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`desktop-notice-banner ${controlArmed ? "armed" : ""}`}
-        >
-          <span>
-            <strong>Session Notice &amp; Consent:</strong> Remote desktop observation and audit logging are active on{" "}
-            <span className="mono">{selectedDevice?.name || deviceId}</span>.
-            {controlArmed
-              ? " Interactive input is armed — press Escape at any time to disarm immediately."
-              : " Session is strictly View-Only; mouse and keyboard events are blocked."}
-          </span>
-          {controlArmed && (
-            <Button size="sm" variant="danger" onClick={() => setControlArmed(false)}>
-              Disarm Control (Esc)
-            </Button>
-          )}
-        </div>
+      {/* The armed-takeover banner is always visible while a device is
+          selected, so "am I driving someone's desktop?" is answerable at a
+          glance — before the operator clicks, not after. */}
+      {selectedDevice && (
+        <ArmedBanner
+          armed={controlArmed}
+          deviceName={selectedDevice.name}
+          onArm={() => {
+            if (controlBlockedReason) {
+              onToast(controlBlockedReason);
+              return;
+            }
+            setControlArmed(true);
+          }}
+          onDisarm={() => setControlArmed(false)}
+        />
+      )}
+
+      {!selectedDevice && (
+        <SessionStatePanel
+          phase="selecting"
+          onSelectDevice={() => onToast("Pick a device above to start a desktop session")}
+          onStart={() => onToast("Pick a device first")}
+        />
+      )}
+
+      {selectedDevice && controlBlockedReason && (
+        <SessionStatePanel
+          phase={isOffline ? "unreachable" : "denied"}
+          reason={controlBlockedReason}
+          policyRule={effectiveDesktopEnabled ? undefined : "desktop_enabled"}
+          deviceName={selectedDevice.name}
+          onRetry={() => onToast("Pick another device, or enable live desktop in Security & Policy")}
+          onReconnect={() => onToast("Waiting for the agent on this device to come back online")}
+        />
       )}
 
       {streaming && (activeTransport === "webrtc" || activeTransport === "screen_relay") && audioTrackActive && (
@@ -1421,7 +1437,7 @@ export function DesktopView({
               ))}
             </select>
           ) : (
-            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
               Display metadata unavailable
             </span>
           )}
@@ -1445,7 +1461,7 @@ export function DesktopView({
           </select>
 
           {activeMonitor && (
-            <span className="mono tnum" style={{ fontSize: 11.5, color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
+            <span className="mono tnum" style={{ fontSize: 12, color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
               {activeMonitor.width}×{activeMonitor.height}
             </span>
           )}
@@ -1495,41 +1511,34 @@ export function DesktopView({
         >
           <div className="desktop-viewport-hud">
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <span className="mono" style={{ fontWeight: 600, color: "#f8fafc" }}>
+              <span className="mono" style={{ fontWeight: 500, color: "var(--text-primary)" }}>
                 {selectedDevice?.name || deviceId}
               </span>
               <span style={{ opacity: 0.4 }} aria-hidden="true">/</span>
-              <span className="mono" style={{ color: "#94a3b8" }}>
+              <span className="mono" style={{ color: "var(--text-muted)" }}>
                 {transportLabel}
               </span>
               {activeTransport === "screen_relay" && streaming && relayFrames > 0 && (
-                <span className="mono tnum" style={{ color: "#22d3ee" }}>
+                <span className="mono tnum" style={{ color: "var(--accent)" }}>
                   · {relayFrames} frames
                 </span>
               )}
               {activeMonitor && (
-                <span className="mono tnum" style={{ color: "#94a3b8" }}>
+                <span className="mono tnum" style={{ color: "var(--text-muted)" }}>
                   · {activeMonitor.width}×{activeMonitor.height}
                 </span>
               )}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span
-                className="mono"
+                className="tag-pill"
                 style={{
-                  padding: "2px 8px",
-                  borderRadius: 999,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  letterSpacing: "0.03em",
-                  background: controlArmed ? "rgba(245, 158, 11, 0.2)" : "rgba(148, 163, 184, 0.16)",
-                  color: controlArmed ? "#fbbf24" : "#cbd5e1",
-                  border: controlArmed
-                    ? "1px solid rgba(245, 158, 11, 0.5)"
-                    : "1px solid rgba(148, 163, 184, 0.24)",
+                  color: controlArmed ? "var(--warn)" : "var(--text-secondary)",
+                  borderColor: controlArmed ? "rgba(224, 163, 60, 0.45)" : "var(--border-hair)",
                 }}
               >
-                {controlArmed ? "ARMED · ESC TO DISARM" : "VIEW-ONLY"}
+                <span className={`lamp ${controlArmed ? "lamp-warn" : ""}`} aria-hidden="true" />
+                {controlArmed ? "Armed — Esc to disarm" : "View only"}
               </span>
               <Button
                 size="icon"
@@ -1537,7 +1546,7 @@ export function DesktopView({
                 aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
                 title={isFullscreen ? "Exit fullscreen" : "Fullscreen viewport"}
                 onClick={() => void toggleFullscreen()}
-                style={{ color: "#cbd5e1" }}
+                style={{ color: "var(--text-secondary)" }}
               >
                 {isFullscreen ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
               </Button>
@@ -1586,9 +1595,9 @@ export function DesktopView({
                       position: "absolute",
                       top: -20,
                       left: 0,
-                      background: "#0891b2",
+                      background: "var(--accent)",
                       color: "#fff",
-                      fontSize: 10.5,
+                      fontSize: 11,
                       padding: "1px 6px",
                       borderRadius: 4,
                       whiteSpace: "nowrap",
@@ -1631,9 +1640,9 @@ export function DesktopView({
                       position: "absolute",
                       top: -20,
                       left: 0,
-                      background: "#0891b2",
+                      background: "var(--accent)",
                       color: "#fff",
-                      fontSize: 10.5,
+                      fontSize: 11,
                       padding: "1px 6px",
                       borderRadius: 4,
                       whiteSpace: "nowrap",
@@ -1672,9 +1681,9 @@ export function DesktopView({
                       position: "absolute",
                       top: -20,
                       left: 0,
-                      background: "#0891b2",
+                      background: "var(--accent)",
                       color: "#fff",
-                      fontSize: 10.5,
+                      fontSize: 11,
                       padding: "1px 6px",
                       borderRadius: 4,
                       whiteSpace: "nowrap",
@@ -1686,12 +1695,12 @@ export function DesktopView({
               )}
             </div>
           ) : (
-            <div style={{ textAlign: "center", padding: 36, color: "#94a3b8", maxWidth: 460 }}>
-              <Monitor size={32} aria-hidden="true" style={{ opacity: 0.65, marginBottom: 12, color: "#cbd5e1" }} />
-              <div style={{ fontSize: 14, fontWeight: 600, color: "#f8fafc", marginBottom: 6 }}>
+            <div style={{ textAlign: "center", padding: 36, color: "var(--text-muted)", maxWidth: 460 }}>
+              <Monitor size={32} aria-hidden="true" style={{ opacity: 0.65, marginBottom: 12, color: "var(--text-secondary)" }} />
+              <div style={{ fontSize: 14, fontWeight: 500, color: "var(--text-primary)", marginBottom: 6 }}>
                 {frameError ? "Desktop Feed Unavailable" : "Ready for Live Desktop Inspection"}
               </div>
-              <div style={{ fontSize: 12.5, lineHeight: 1.55, marginBottom: 16 }}>
+              <div style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 16 }}>
                 {frameError ||
                   `Auto transport will negotiate ${transportLabel} on ${selectedDevice?.name || deviceId}. Sessions start strictly View-Only until you arm control.`}
               </div>
@@ -1712,7 +1721,7 @@ export function DesktopView({
                     variant="ghost"
                     disabled={isOffline || transport === "webrtc"}
                     onClick={() => void pullFrame()}
-                    style={{ color: "#e2e8f0" }}
+                    style={{ color: "var(--text-primary)" }}
                   >
                     <RefreshCw size={13} aria-hidden="true" />
                     <span>Snapshot</span>
@@ -1720,7 +1729,7 @@ export function DesktopView({
                 </div>
               )}
               {transport === "webrtc" && (
-                <div style={{ marginTop: 12, fontSize: 11.5, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+                <div style={{ marginTop: 12, fontSize: 12, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
                   <Wifi size={12} aria-hidden="true" /> WebRTC status: {webrtcStatus}
                 </div>
               )}
@@ -1742,7 +1751,7 @@ export function DesktopView({
           >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Layers size={14} style={{ color: "var(--accent, #22d3ee)" }} />
+                <Layers size={14} style={{ color: "var(--text-muted)" }} />
                 <strong style={{ fontSize: 13 }}>Live A11y Tree</strong>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1790,7 +1799,7 @@ export function DesktopView({
                 aria-label="Filter accessibility elements"
                 className="field"
                 style={{ width: "100%", paddingLeft: 28, fontSize: 12 }}
-                placeholder="Filter by @ref, role, or name..."
+                placeholder="Filter by @ref, role, or name"
                 value={a11yQuery}
                 onChange={(e) => setA11yQuery(e.target.value)}
               />
@@ -1820,8 +1829,8 @@ export function DesktopView({
               <div
                 role="alert"
                 style={{
-                  fontSize: 11.5,
-                  color: "var(--rose)",
+                  fontSize: 12,
+                  color: "var(--err)",
                   background: "rgba(239, 68, 68, 0.08)",
                   border: "1px solid rgba(239, 68, 68, 0.3)",
                   borderRadius: 6,
@@ -1864,13 +1873,13 @@ export function DesktopView({
                       onClick={() => setSelectedNode(node)}
                     >
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                        <span className="mono" style={{ fontSize: 11, color: "#22d3ee", fontWeight: 600 }}>
+                        <span className="mono" style={{ fontSize: 11, color: "var(--accent)", fontWeight: 500 }}>
                           {node.ref}
                         </span>
                         <span
                           className="mono"
                           style={{
-                            fontSize: 10.5,
+                            fontSize: 11,
                             color: "var(--text-muted)",
                             display: "inline-flex",
                             alignItems: "center",
@@ -1913,7 +1922,7 @@ export function DesktopView({
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                  <span className="mono" style={{ fontSize: 11, color: "#22d3ee" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--accent)" }}>
                     <Crosshair size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />
                     {selectedNode.ref} ({selectedNode.role})
                   </span>
@@ -1961,7 +1970,7 @@ export function DesktopView({
                         type="text"
                         aria-label="Fill value for selected element"
                         className="field"
-                        style={{ flex: 1, fontSize: 11.5 }}
+                        style={{ flex: 1, fontSize: 12 }}
                         placeholder="Fill text into @ref…"
                         value={a11yFillText}
                         onChange={(e) => setA11yFillText(e.target.value)}
@@ -1991,13 +2000,13 @@ export function DesktopView({
       {controlArmed && !controlBlockedReason ? (
         <SurfaceCard style={{ padding: 14 }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-            <Keyboard size={15} aria-hidden="true" style={{ color: "var(--amber)" }} />
+            <Keyboard size={15} aria-hidden="true" style={{ color: "var(--warn)" }} />
             <input
               type="text"
               aria-label="Remote keyboard text input"
               className="field"
               style={{ flex: "1 1 220px" }}
-              placeholder="Type text on active desktop window (Enter to send)..."
+              placeholder="Type text on active desktop window (Enter to send)"
               value={typeText}
               onChange={(e) => setTypeText(e.target.value)}
               onKeyDown={(e) => {
@@ -2157,8 +2166,7 @@ export function DesktopView({
         <SurfaceCard style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <Sparkles size={15} aria-hidden="true" style={{ color: "var(--accent)" }} />
-              <strong style={{ fontSize: 13 }}>Managed Gemini Live Screen Analysis</strong>
+              <strong style={{ fontSize: 13, fontWeight: 500 }}>Managed Gemini Live Screen Analysis</strong>
               <StatusBadge
                 status={
                   liveVisionStatus === "streaming"
@@ -2248,7 +2256,7 @@ export function DesktopView({
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <label
               htmlFor="live-vision-instruction"
-              style={{ fontSize: 11.5, fontWeight: 500, color: "var(--text-secondary)" }}
+              style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)" }}
             >
               Continuous Inspection Instruction
             </label>
@@ -2259,12 +2267,12 @@ export function DesktopView({
               style={{ width: "100%", fontSize: 12 }}
               value={liveVisionInstruction}
               onChange={(e) => setLiveVisionInstruction(e.target.value)}
-              placeholder="Instruction for Gemini Live continuous screen inspection..."
+              placeholder="Instruction for Gemini Live continuous screen inspection"
             />
           </div>
 
           {liveVisionError && (
-            <div role="alert" style={{ fontSize: 11.5, color: "var(--rose)" }}>
+            <div role="alert" style={{ fontSize: 12, color: "var(--err)" }}>
               {liveVisionError}
             </div>
           )}

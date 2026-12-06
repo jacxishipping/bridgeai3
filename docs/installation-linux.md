@@ -8,7 +8,7 @@ To set up, enroll, and manage an **AI Bridge Linux Agent** on any Debian/Ubuntu,
 
 ```bash
 # 1. Clone repository (or download run-agent.sh)
-git clone https://github.com/jacxishipping/ai-bridge.git
+git clone https://github.com/jacxishipping/bridgeai3.git
 cd ai-bridge
 
 # 2. Make executable and launch the interactive manager wizard
@@ -65,7 +65,7 @@ If you are setting up the central **AI Bridge Control Plane** on a server:
 
 1. **Prerequisites & Clone**:
    ```bash
-   git clone https://github.com/jacxishipping/ai-bridge.git /opt/ai-bridge
+   git clone https://github.com/jacxishipping/bridgeai3.git /opt/ai-bridge
    cd /opt/ai-bridge
    sudo ./deployment/linux/install.sh
    ```

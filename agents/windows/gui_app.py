@@ -2240,8 +2240,8 @@ class AgentGuiApp:
         headers = {"User-Agent": "AI-Bridge-Windows-Client/2.0", "Accept": "application/vnd.github+json"}
         latest = ""
         for url in (
-            "https://api.github.com/repos/jacxishipping/ai-bridge/releases/latest",
-            "https://api.github.com/repos/jacxishipping/ai-bridge/tags",
+            "https://api.github.com/repos/jacxishipping/bridgeai3/releases/latest",
+            "https://api.github.com/repos/jacxishipping/bridgeai3/tags",
         ):
             try:
                 request = urllib.request.Request(url, headers=headers, method="GET")

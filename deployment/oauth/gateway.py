@@ -25,12 +25,23 @@ from urllib.parse import urlencode, urlparse
 from fastapi import FastAPI, Form, Header, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-ISSUER = os.environ.get("AI_BRIDGE_OAUTH_ISSUER", "https://jxiptvplayer.app")
+ISSUER = (
+    os.environ.get("AI_BRIDGE_OAUTH_ISSUER")
+    or os.environ.get("AI_BRIDGE_PUBLIC_URL")
+    or os.environ.get("AI_BRIDGE_PUBLIC_BASE_URL")
+    or "https://jxiptvplayer.app"
+).rstrip("/")
 RESOURCE = ISSUER + "/mcp"
 DB_PATH = Path(os.environ.get("AI_BRIDGE_OAUTH_DB", "/etc/ai-bridge-oauth/oauth.db"))
 CODE_TTL = 600
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 24 * 3600
+
+# Scopes this authorization server grants. `mcp` is the device-bound MCP
+# surface; `read` / `write` / `admin` gate the REST control-plane API that
+# ChatGPT Actions, Claude, Gemini and other clients call.
+KNOWN_SCOPES = ("openid", "offline_access", "mcp", "read", "write", "admin")
+DEFAULT_SCOPE = "offline_access read"
 
 app = FastAPI(title="AI Bridge OAuth gateway")
 
@@ -90,6 +101,12 @@ def init_db():
         conn.execute("ALTER TABLE tokens ADD COLUMN device_id TEXT DEFAULT ''")
     except sqlite3.OperationalError:
         pass
+    # Migration: confidential clients (ChatGPT Actions, Claude, Gemini) hold
+    # a client_secret and may omit PKCE. Public MCP clients keep PKCE-only.
+    try:
+        conn.execute("ALTER TABLE clients ADD COLUMN client_secret_hash TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
     conn.commit()
     conn.close()
 
@@ -99,6 +116,38 @@ init_db()
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def client_secret_ok(row, presented: str | None) -> bool:
+    """True when the client is confidential and presented its secret."""
+    if not presented:
+        return False
+    try:
+        stored = row["client_secret_hash"] or ""
+    except (IndexError, KeyError):
+        stored = ""
+    return bool(stored) and hmac.compare_digest(digest(presented), stored)
+
+
+def normalize_scope(raw: str) -> str:
+    """Keep only scopes this server knows, de-duplicated, order-stable."""
+    wanted = [s for s in (raw or "").split() if s in KNOWN_SCOPES]
+    return " ".join(dict.fromkeys(wanted)) or DEFAULT_SCOPE
+
+
+def role_for_scope(scope: str) -> str:
+    """Map an OAuth scope set onto a control-plane role.
+
+    The consent screen is shown to an admin, so what is granted there is the
+    ceiling. `mcp` may dispatch tasks, which is operator-level; `admin` is
+    only ever present if the approving admin left it in the request.
+    """
+    parts = set((scope or "").split())
+    if "admin" in parts:
+        return "admin"
+    if "write" in parts or "mcp" in parts:
+        return "operator"
+    return "viewer"
 
 
 def admin_ok(token: str | None) -> bool:
@@ -155,11 +204,16 @@ def protected_resource():
         "resource": RESOURCE,
         "authorization_servers": [ISSUER],
         "bearer_methods_supported": ["header"],
+        "scopes_supported": list(KNOWN_SCOPES),
+        "resource_name": "AI Bridge control plane",
     }
 
 
 @app.get("/.well-known/oauth-authorization-server")
+@app.get("/.well-known/oauth-authorization-server/mcp")
+@app.get("/.well-known/oauth-authorization-server/api")
 @app.get("/.well-known/openid-configuration")
+@app.get("/.well-known/openid-configuration/mcp")
 def authorization_server():
     return {
         "issuer": ISSUER,
@@ -169,15 +223,17 @@ def authorization_server():
         "revocation_endpoint": ISSUER + "/oauth/revoke",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
+        # S256 for public clients (MCP). Confidential clients (ChatGPT,
+        # Claude, Gemini) may authenticate with a client_secret instead.
         "code_challenge_methods_supported": ["S256"],
         "token_endpoint_auth_methods_supported": [
             "none",
             "client_secret_post",
             "client_secret_basic",
         ],
-        "scopes_supported": ["openid", "offline_access", "mcp"],
+        "scopes_supported": list(KNOWN_SCOPES),
         "id_token_signing_alg_values_supported": ["RS256", "HS256", "none"],
-        "revocation_endpoint_auth_methods_supported": ["none"],
+        "revocation_endpoint_auth_methods_supported": ["client_secret_post", "none"],
     }
 
 
@@ -196,28 +252,40 @@ async def register(request: Request):
         or not all(isinstance(u, str) and valid_redirect_uri(u) for u in uris)
     ):
         return err("invalid_redirect_uri")
+    # Public clients (MCP) register as "none" and must use PKCE. Confidential
+    # clients (ChatGPT Actions, Claude, Gemini) ask for a secret and may then
+    # authorise without a code_challenge.
+    method = str(body.get("token_endpoint_auth_method") or "none").strip().lower()
+    wants_secret = method in ("client_secret_post", "client_secret_basic")
     client_id = secrets.token_hex(16)
+    client_secret = secrets.token_urlsafe(32) if wants_secret else ""
     conn = connect()
     conn.execute(
-        "INSERT INTO clients (client_id, redirect_uris, client_name, created_at)"
-        " VALUES (?, ?, ?, ?)",
+        "INSERT INTO clients (client_id, redirect_uris, client_name, created_at,"
+        " client_secret_hash) VALUES (?, ?, ?, ?, ?)",
         (
             client_id,
             "\n".join(uris),
             str(body.get("client_name", ""))[:200],
             int(time.time()),
+            digest(client_secret) if client_secret else "",
         ),
     )
     conn.commit()
     conn.close()
-    return {
+    out = {
         "client_id": client_id,
         "client_id_issued_at": int(time.time()),
         "redirect_uris": uris,
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
+        "token_endpoint_auth_method": "client_secret_post" if wants_secret else "none",
     }
+    if client_secret:
+        # Shown once. Only its SHA-256 is stored.
+        out["client_secret"] = client_secret
+        out["client_secret_expires_at"] = 0
+    return out
 
 
 # ---------------------------------------------------------------- authorization
@@ -792,16 +860,22 @@ def authorize_get(
         return redirect_with(
             redirect_uri, {"error": "unsupported_response_type", "state": state}
         )
-    # F-06-12 (Wave 5A): PKCE (S256) is mandatory for every
-    # authorization request. A code issued without a challenge could be
-    # redeemed by anyone who intercepts it (this gateway's clients are
-    # public — token_endpoint_auth_method "none").
-    if not code_challenge or code_challenge_method != "S256":
+    # F-06-12 (Wave 5A): a code must not be redeemable by whoever intercepts
+    # it. Public clients (MCP) prove possession with PKCE S256. Confidential
+    # clients (ChatGPT Actions, Claude, Gemini) hold a client_secret and may
+    # authorise without a code_challenge instead — but never with neither.
+    has_pkce = bool(code_challenge) and code_challenge_method == "S256"
+    try:
+        is_confidential = bool(row["client_secret_hash"] or "")
+    except (IndexError, KeyError):
+        is_confidential = False
+    if not has_pkce and not is_confidential:
         return HTMLResponse(
             _error_page(
                 "PKCE Required",
-                "This authorization server requires a PKCE S256 code "
-                "challenge (code_challenge + code_challenge_method=S256).",
+                "This client is public, so the authorization request must "
+                "carry a PKCE S256 code challenge (code_challenge + "
+                "code_challenge_method=S256).",
             ),
             status_code=400,
         )
@@ -860,11 +934,15 @@ def authorize_post(
     }
     if not admin_ok(admin_token):
         return HTMLResponse(approval_form(params, "Invalid administrator token."), status_code=401)
-    # F-06-12 (Wave 5A): PKCE (S256) is mandatory — checked after the
-    # admin token so a wrong admin token still reports 401, not a
-    # redirect. A code issued without a challenge could be redeemed by
-    # anyone who intercepts it.
-    if not code_challenge or code_challenge_method != "S256":
+    # F-06-12 (Wave 5A): checked after the admin token so a wrong admin
+    # token still reports 401, not a redirect. Public clients must send
+    # PKCE; confidential ones substitute their client_secret at /oauth/token.
+    has_pkce = bool(code_challenge) and code_challenge_method == "S256"
+    try:
+        is_confidential = bool(row["client_secret_hash"] or "")
+    except (IndexError, KeyError):
+        is_confidential = False
+    if not has_pkce and not is_confidential:
         return redirect_with(
             redirect_uri, {"error": "invalid_request", "state": state}
         )
@@ -922,15 +1000,16 @@ def issue_pair(client_id: str, scope: str, device_id: str = "") -> dict:
         "token_type": "bearer",
         "expires_in": ACCESS_TTL,
         "refresh_token": refresh,
-        "scope": scope or "offline_access mcp",
+        "scope": normalize_scope(scope),
     }
 
 
 def pkce_ok(verifier: str, challenge: str, method: str) -> bool:
     # F-06-12 (Wave 5A): a code with no stored challenge must NOT be
-    # redeemable — the old code returned True here, so any code issued
-    # before PKCE was enforced (or issued to a client that sent no
-    # challenge) could be exchanged with no verifier at all.
+    # redeemable by a bare verifier — the old code returned True here, so
+    # any code issued before PKCE was enforced could be exchanged with no
+    # verifier at all. A missing challenge is now covered by requiring a
+    # client_secret instead (see _client_auth).
     if not challenge or not verifier:
         return False
     if method != "S256":
@@ -940,16 +1019,55 @@ def pkce_ok(verifier: str, challenge: str, method: str) -> bool:
     return hmac.compare_digest(calc, challenge)
 
 
+def _client_auth_from_request(
+    client_id: str, client_secret: str = "", authorization: str | None = None
+) -> tuple[object | None, str]:
+    """Resolve the client row and validate any confidential credentials.
+
+    Accepts client_secret_post (form body) or client_secret_basic
+    (Authorization: Basic). Returns (row, error). Row is None on failure.
+    """
+    presented = (client_secret or "").strip()
+    if not presented and authorization and authorization.lower().startswith("basic "):
+        try:
+            decoded = base64.b64decode(authorization[6:].strip()).decode("utf-8")
+            _cid, _, sec = decoded.partition(":")
+            presented = sec.strip()
+        except Exception:  # noqa: BLE001
+            presented = ""
+    conn = connect()
+    row = conn.execute(
+        "SELECT * FROM clients WHERE client_id=?", (client_id,)
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return None, "invalid_client"
+    try:
+        confidential = bool(row["client_secret_hash"] or "")
+    except (IndexError, KeyError):
+        confidential = False
+    if confidential and not client_secret_ok(row, presented):
+        return None, "invalid_client"
+    return row, ""
+
+
 @app.post("/oauth/token")
 def token(
     grant_type: str = Form(""),
     code: str = Form(""),
     redirect_uri: str = Form(""),
     client_id: str = Form(""),
+    client_secret: str = Form(""),
     code_verifier: str = Form(""),
     refresh_token: str = Form(""),
+    authorization: str | None = Header(default=None),
 ):
     now = int(time.time())
+    client_row, client_err = _client_auth_from_request(
+        client_id, client_secret, authorization
+    )
+    if client_row is None:
+        return err(client_err or "invalid_client")
     conn = connect()
     if grant_type == "authorization_code":
         row = conn.execute(
@@ -966,9 +1084,15 @@ def token(
         if row["client_id"] != client_id or row["redirect_uri"] != redirect_uri:
             conn.close()
             return err("invalid_grant")
+        # Either PKCE or (already-validated) client_secret proves possession.
         if not pkce_ok(code_verifier, row["challenge"], row["challenge_method"]):
-            conn.close()
-            return err("invalid_grant")
+            try:
+                confidential = bool(client_row["client_secret_hash"] or "")
+            except (IndexError, KeyError):
+                confidential = False
+            if not confidential:
+                conn.close()
+                return err("invalid_grant")
         scope = row["scope"]
         row_keys = row.keys() if hasattr(row, "keys") else []
         dev_id = row["device_id"] if "device_id" in row_keys and row["device_id"] else ""
@@ -1018,7 +1142,7 @@ def verify(authorization: str | None = Header(default=None)):
         presented = authorization[7:].strip()
         if admin_ok(presented):
             # Raw admin token: unbound (droplet tools, as before).
-            return {"ok": True, "device_id": None}
+            return {"ok": True, "device_id": None, "scope": "admin", "client_id": "admin-token"}
         conn = connect()
         row = conn.execute(
             "SELECT * FROM tokens WHERE token_hash=? AND kind='access'",
@@ -1034,6 +1158,13 @@ def verify(authorization: str | None = Header(default=None)):
             row_keys = row.keys() if hasattr(row, "keys") else []
             tok_dev = row["device_id"] if "device_id" in row_keys and row["device_id"] else None
             device_id = tok_dev or (crow["device_id"] if crow else None) or None
-            return {"ok": True, "device_id": device_id, "client_id": row["client_id"]}
+            return {
+                "ok": True,
+                "device_id": device_id,
+                "client_id": row["client_id"],
+                # Scope lets the control plane map this token onto a role
+                # (viewer / operator / admin) for the REST API.
+                "scope": row["scope"] or "",
+            }
         conn.close()
     return JSONResponse({"ok": False}, status_code=401)

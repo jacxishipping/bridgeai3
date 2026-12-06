@@ -12,6 +12,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import json
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -31,13 +32,13 @@ _CLIENT_LOCK = threading.Lock()
 _HTTP_CLIENT: httpx.Client | None = None
 _HTTP_CLIENT_FACTORY: object = None
 
-# Short-lived OAuth verify cache (token hash -> (device_id_or_None, expires_at)).
+# Short-lived OAuth verify cache (token hash -> (device_id_or_None | identity dict, expires_at)).
 # F-04-10 (Wave 7): the TTL was 15 s, so a revoked device's cached binding
 # stayed valid for up to 15 s after revocation. 5 s bounds the window in
 # split deployments; in the embedded single-process deployment the
 # device-revoke endpoint also clears this cache outright (see
 # control/routers/devices.py revoke handler).
-_VERIFY_CACHE: dict[str, tuple[str | None, float]] = {}
+_VERIFY_CACHE: dict[str, tuple[str | None | dict, float]] = {}
 _VERIFY_CACHE_LOCK = threading.Lock()
 _VERIFY_CACHE_FACTORY: tuple[object, object] | None = None
 _VERIFY_CACHE_TTL_SEC = 5.0
@@ -94,6 +95,62 @@ atexit.register(close_http_client)
 def clear_verify_cache() -> None:
     with _VERIFY_CACHE_LOCK:
         _VERIFY_CACHE.clear()
+
+
+def verify_oauth_identity(bearer_token: str, verify_url: str = "", timeout: int = 10) -> dict | None:
+    """Return the gateway's verify payload for an OAuth access token.
+
+    Unlike :func:`resolve_binding` this does not raise and it returns the
+    whole identity (``device_id``, ``client_id``, ``scope``), because the
+    control plane needs the scope to map the token to a role. A rejected or
+    unresolvable token returns ``None`` — the caller then falls through to
+    its other auth paths and finally 401.
+
+    Used by ``control.app`` so a token minted by the OAuth gateway (ChatGPT
+    Actions, Claude, Gemini, any MCP client) is accepted by the REST API,
+    not just by ``/mcp``.
+    """
+    if not bearer_token:
+        return None
+    url = verify_url or os.environ.get("AI_BRIDGE_GATEWAY_VERIFY_URL", "http://127.0.0.1:8002/internal/verify")
+
+    if _VERIFY_HOOK is not None and (not url or url.startswith("inprocess:")):
+        try:
+            data = _VERIFY_HOOK(bearer_token)
+        except Exception:  # noqa: BLE001 - an unverifiable token is simply not OAuth
+            return None
+        return data if isinstance(data, dict) and data.get("ok") else None
+
+    # Separate key space from resolve_binding: that cache stores a device_id
+    # string (or None), this one stores the whole identity dict.
+    cache_key = "id:" + _token_cache_key(bearer_token)
+    now = time.time()
+    with _VERIFY_CACHE_LOCK:
+        cached = _VERIFY_CACHE.get(cache_key)
+        if cached is not None and cached[1] > now:
+            return cached[0] if isinstance(cached[0], dict) else None
+
+    try:
+        client = get_http_client()
+        resp = client.get(
+            url,
+            headers={"Authorization": f"Bearer {bearer_token}"},
+            timeout=timeout,
+        )
+        if 300 <= resp.status_code < 400 or resp.status_code >= 400:
+            return None
+        data = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict) or not data.get("ok"):
+        return None
+    with _VERIFY_CACHE_LOCK:
+        if len(_VERIFY_CACHE) >= _VERIFY_CACHE_MAX:
+            expired = [k for k, (_d, exp) in _VERIFY_CACHE.items() if exp <= now]
+            for k in expired[:64] or list(_VERIFY_CACHE.keys())[:32]:
+                _VERIFY_CACHE.pop(k, None)
+        _VERIFY_CACHE[cache_key] = (data, now + _VERIFY_CACHE_TTL_SEC)
+    return data
 
 
 def _token_cache_key(bearer_token: str) -> str:

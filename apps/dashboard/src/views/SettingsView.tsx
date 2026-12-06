@@ -19,6 +19,8 @@ export function SettingsView({
   session,
   theme,
   locale,
+  density,
+  onDensityChange,
   emergencyStop,
   onToggleTheme,
   onLocaleChange,
@@ -30,6 +32,8 @@ export function SettingsView({
   session: AuthSession;
   theme: ThemeMode;
   locale: Locale;
+  density: "compact" | "normal";
+  onDensityChange: (next: "compact" | "normal") => void;
   emergencyStop: boolean;
   onToggleTheme: () => void;
   onLocaleChange: (next: Locale) => void;
@@ -84,12 +88,12 @@ export function SettingsView({
   }, [api]);
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+        <h1 className="page-title">
           Admin, RBAC, Backups &amp; Alerts
         </h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+        <p className="page-sub">
           Operator accounts, verified SQLite/Postgres backups, multi-channel alert webhooks, and emergency lockdown.
         </p>
       </div>
@@ -97,13 +101,13 @@ export function SettingsView({
       <div className="split-2">
         {/* Session & Appearance */}
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
-          <span style={{ fontSize: 13.5, fontWeight: 600 }}>Operator Session &amp; Theme</span>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>Operator Session &amp; Theme</span>
 
           <div
             style={{
               padding: 12,
               borderRadius: 8,
-              background: "var(--bg-elevated)",
+              background: "var(--bg-raised)",
               border: "1px solid var(--border-hair)",
               display: "flex",
               flexDirection: "column",
@@ -128,7 +132,7 @@ export function SettingsView({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 12.5 }}>Color Theme ({theme})</span>
+            <span style={{ fontSize: 13 }}>Color Theme ({theme})</span>
             <Button size="sm" onClick={onToggleTheme}>
               {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
               <span>Switch to {theme === "dark" ? "Light" : "Dark"}</span>
@@ -136,7 +140,7 @@ export function SettingsView({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
               <Globe size={13} /> Language &amp; Direction
             </span>
             <select
@@ -151,6 +155,25 @@ export function SettingsView({
             </select>
           </div>
 
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <div>
+              <div style={{ fontSize: 13 }}>Row density</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                Compact fits more rows per screen. Normal is easier to scan.
+              </div>
+            </div>
+            <select
+              aria-label="Table row density"
+              className="field mono"
+              style={{ width: 130 }}
+              value={density}
+              onChange={(e) => onDensityChange(e.target.value === "compact" ? "compact" : "normal")}
+            >
+              <option value="normal">Normal</option>
+              <option value="compact">Compact</option>
+            </select>
+          </div>
+
           <div style={{ paddingTop: 6 }}>
             <Button variant="danger" size="sm" onClick={() => void onLogout()}>
               Sign Out
@@ -161,8 +184,8 @@ export function SettingsView({
         {/* Emergency Stop & Readiness */}
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
-              <AlertOctagon size={15} style={{ color: "var(--rose)" }} /> Emergency Fleet Lockdown
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
+              <AlertOctagon size={15} style={{ color: "var(--err)" }} /> Emergency Fleet Lockdown
             </span>
             <StatusBadge
               status={emergencyStop ? "err" : "ok"}
@@ -202,7 +225,7 @@ export function SettingsView({
       <div className="split-2">
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
               <Users size={15} /> Users &amp; RBAC ({users.length})
             </span>
             <Button size="sm" onClick={() => setUserOpen(true)}>
@@ -221,7 +244,7 @@ export function SettingsView({
                   style={{
                     padding: 10,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     display: "flex",
                     alignItems: "center",
@@ -231,7 +254,7 @@ export function SettingsView({
                   }}
                 >
                   <div>
-                    <span className="mono" style={{ fontWeight: 600 }}>
+                    <span className="mono" style={{ fontWeight: 500 }}>
                       {u.username}
                     </span>{" "}
                     <span className="mono" style={{ color: "var(--text-muted)" }}>
@@ -255,7 +278,7 @@ export function SettingsView({
 
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
               <Database size={15} /> Backups ({backupBackend})
             </span>
             <Button
@@ -282,7 +305,7 @@ export function SettingsView({
                   style={{
                     padding: 10,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     display: "flex",
                     alignItems: "center",
@@ -292,8 +315,8 @@ export function SettingsView({
                   }}
                 >
                   <div>
-                    <div className="mono" style={{ fontSize: 11.5 }}>{b.filename}</div>
-                    <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                    <div className="mono" style={{ fontSize: 12 }}>{b.filename}</div>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       {(b.size_bytes / 1024).toFixed(1)} KB
                     </div>
                   </div>
@@ -316,54 +339,54 @@ export function SettingsView({
 
       {/* Multi-Channel Alert Webhooks */}
       <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
           <Bell size={15} /> Multi-Channel Alert Dispatcher
         </div>
         <div className="split-2">
           <div>
-            <label style={{ display: "block", fontSize: 11.5, color: "var(--text-muted)", marginBottom: 4 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
               Slack Webhook URL
             </label>
             <input
               type="url"
               className="field mono"
-              placeholder="https://hooks.slack.com/services/..."
+              placeholder="https://hooks.slack.com/services/"
               value={alerts.slack_webhook}
               onChange={(e) => setAlerts((a) => ({ ...a, slack_webhook: e.target.value }))}
             />
           </div>
           <div>
-            <label style={{ display: "block", fontSize: 11.5, color: "var(--text-muted)", marginBottom: 4 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
               Discord Webhook URL
             </label>
             <input
               type="url"
               className="field mono"
-              placeholder="https://discord.com/api/webhooks/..."
+              placeholder="https://discord.com/api/webhooks/"
               value={alerts.discord_webhook}
               onChange={(e) => setAlerts((a) => ({ ...a, discord_webhook: e.target.value }))}
             />
           </div>
           <div>
-            <label style={{ display: "block", fontSize: 11.5, color: "var(--text-muted)", marginBottom: 4 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
               Telegram Chat ID
             </label>
             <input
               type="text"
               className="field mono"
-              placeholder="-100..."
+              placeholder="-100"
               value={alerts.telegram_chat_id}
               onChange={(e) => setAlerts((a) => ({ ...a, telegram_chat_id: e.target.value }))}
             />
           </div>
           <div>
-            <label style={{ display: "block", fontSize: 11.5, color: "var(--text-muted)", marginBottom: 4 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
               Generic / PagerDuty Webhook URL
             </label>
             <input
               type="url"
               className="field mono"
-              placeholder="https://..."
+              placeholder="https://"
               value={alerts.generic_webhook}
               onChange={(e) => setAlerts((a) => ({ ...a, generic_webhook: e.target.value }))}
             />
@@ -393,7 +416,7 @@ export function SettingsView({
         </div>
 
         {deliveries.length > 0 && (
-          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }} className="mono">
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }} className="mono">
             Last delivery: [{deliveries[0].channel}] {deliveries[0].title} —{" "}
             {deliveries[0].ok ? "OK" : deliveries[0].detail || "Failed"}
           </div>
@@ -403,7 +426,7 @@ export function SettingsView({
       {/* Pillar 9: Production SaaS Multi-Tenancy, Quotas & Usage Metering */}
       <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
             <Globe size={15} style={{ color: "var(--accent)" }} /> Production SaaS Tenancy &amp; Resource Quotas ({tenants.length || 1})
           </span>
           <Button size="sm" variant="primary" onClick={() => setTenantOpen(true)}>
@@ -423,7 +446,7 @@ export function SettingsView({
                 style={{
                   padding: 12,
                   borderRadius: 10,
-                  background: "var(--bg-elevated)",
+                  background: "var(--bg-raised)",
                   border: "1px solid var(--border-hair)",
                   display: "flex",
                   flexDirection: "column",
@@ -433,7 +456,7 @@ export function SettingsView({
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <div>
-                    <div style={{ fontWeight: 600 }}>{t.name}</div>
+                    <div style={{ fontWeight: 500 }}>{t.name}</div>
                     <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       tenant: {t.tenant_id} · {t.quotas.rate_limit_rpm} RPM
                     </div>
@@ -446,7 +469,7 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 11.5 }} className="mono">
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 12 }} className="mono">
                   <div>
                     Devices: {t.usage.active_devices}/{t.quotas.max_devices} ({t.utilization_pct.devices}%)
                   </div>

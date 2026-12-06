@@ -39,6 +39,7 @@ paths:
       summary: List fleet devices
       description: Return enrolled devices for the caller's tenant (online/offline, OS, last seen).
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       responses:
         "200":
@@ -53,6 +54,7 @@ paths:
       operationId: getDevice
       summary: Get device details
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -73,6 +75,7 @@ paths:
       summary: Live device status
       description: Online state, last seen, and optional telemetry snapshot.
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -91,6 +94,7 @@ paths:
       summary: List monitors
       description: Display topology for desktop capture / streaming.
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -109,6 +113,7 @@ paths:
       summary: Inspect on-screen UI elements
       description: Query interactive UI elements on the remote desktop (buttons, inputs, windows).
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -134,6 +139,7 @@ paths:
       summary: List files on device
       description: Browse a path on the device within policy allowlists.
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -160,6 +166,7 @@ paths:
         Fetch a still frame from the device desktop (JPEG metadata + content).
         Prefer this for "what is on screen?" before issuing input or shell tools.
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -194,6 +201,7 @@ paths:
         Inject desktop input (click, type, key). High risk — confirm intent with the
         user for destructive actions. Honors human-takeover locks on the host.
       security:
+        - oauth2Auth: [write]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
@@ -217,6 +225,7 @@ paths:
       operationId: listTasks
       summary: List recent tasks
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - name: device_id
@@ -237,6 +246,7 @@ paths:
         Enqueue a policy-gated tool (screenshot, shell, file, UI automation, etc.).
         Tier 3/4 tools may return needs_approval instead of running immediately.
       security:
+        - oauth2Auth: [write]
         - bearerAuth: []
       requestBody:
         required: true
@@ -257,6 +267,7 @@ paths:
       operationId: getTask
       summary: Get task status / result
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - name: task_id
@@ -280,6 +291,7 @@ paths:
       operationId: listSessions
       summary: List live desktop sessions
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - name: device_id
@@ -299,6 +311,7 @@ paths:
       summary: Start a live desktop WebRTC session
       description: Opens a live stream session on a Windows desktop host (H.264).
       security:
+        - oauth2Auth: [write]
         - bearerAuth: []
       requestBody:
         required: true
@@ -320,6 +333,7 @@ paths:
       operationId: terminateSession
       summary: End a live session
       security:
+        - oauth2Auth: [write]
         - bearerAuth: []
       parameters:
         - name: session_id
@@ -341,6 +355,7 @@ paths:
       operationId: getPolicies
       summary: Read effective policy
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - name: device_id
@@ -361,6 +376,7 @@ paths:
       operationId: getAuditLog
       summary: Recent audit events
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       responses:
         "200":
@@ -380,6 +396,7 @@ paths:
         needs_approval, tell the user to approve on the dashboard (or via
         decideApproval), then poll getTask.
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       responses:
         "200":
@@ -396,6 +413,7 @@ paths:
       summary: Approve or deny a pending tool
       description: Operator decision for a gated task. Prefer explicit user confirmation before approving destructive tools.
       security:
+        - oauth2Auth: [write]
         - bearerAuth: []
       parameters:
         - name: approval_id
@@ -424,6 +442,7 @@ paths:
       summary: Latest frames across the fleet
       description: Operator overview of recent desktop stills (when agents are publishing frames).
       security:
+        - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - name: os
@@ -442,6 +461,28 @@ paths:
 
 components:
   securitySchemes:
+    # Preferred: OAuth 2.0 authorization code. ChatGPT holds the client
+    # credentials and refreshes on its own; no long-lived token is pasted
+    # into chat or stored in the GPT.
+    oauth2Auth:
+      type: oauth2
+      description: |
+        Authorize against the AI Bridge OAuth gateway. Scopes:
+        `read` lists and inspects, `write` dispatches tasks and input,
+        `admin` is fleet-wide and only ever granted at the consent screen.
+        ChatGPT sends the access token as `Authorization: Bearer <token>`.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://clideos.us/oauth/authorize
+          tokenUrl: https://clideos.us/oauth/token
+          refreshUrl: https://clideos.us/oauth/token
+          scopes:
+            read: Read devices, tasks, policies and audit
+            write: Dispatch tasks, drive desktop input, decide approvals
+            admin: Fleet-wide administration (set at consent time only)
+            mcp: Device-bound MCP tool access
+            offline_access: Keep access after this session ends
+    # Fallback: a raw admin or operator session token, if OAuth is not set up.
     bearerAuth:
       type: http
       scheme: bearer

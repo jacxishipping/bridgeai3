@@ -15,7 +15,7 @@
 #  - Installs, hardens, and starts the systemd service (auto-restart on boot)
 #
 #  Usage:
-#    curl -sSL https://raw.githubusercontent.com/jacxishipping/ai-bridge/main/magic-install.sh | sudo bash
+#    curl -sSL https://raw.githubusercontent.com/jacxishipping/bridgeai3/main/magic-install.sh | sudo bash
 #    Or locally: sudo ./magic-install.sh
 #
 #  Unattended Flags:
@@ -25,7 +25,7 @@
 set -eo pipefail
 
 MAGIC_VERSION="2.0.0"
-REPO_URL="https://github.com/jacxishipping/ai-bridge.git"
+REPO_URL="https://github.com/jacxishipping/bridgeai3.git"
 DEFAULT_INSTALL_DIR="/opt/ai-bridge"
 # P-12 (Wave 7): canonical default — MUST match
 # ai_bridge.client.DEFAULT_CONTROL_URL and the Windows wizard's
@@ -561,7 +561,7 @@ setup_systemd_service() {
     cat > "$SYSTEMD_UNIT_PATH" << EOF
 [Unit]
 Description=AI Bridge Linux Server Agent (autonomous server maintenance & orchestration)
-Documentation=https://github.com/jacxishipping/ai-bridge
+Documentation=https://github.com/jacxishipping/bridgeai3
 After=network-online.target
 Wants=network-online.target
 

@@ -78,12 +78,12 @@ export function FleetOpsView({
   }, [api]);
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Fleet Operations, Rollout Rings &amp; Self-Healing
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Manage staged update rings, monitor agent spool/drift resilience, broadcast commands, and run schedules &amp; triggers.
           </p>
         </div>
@@ -91,7 +91,7 @@ export function FleetOpsView({
       {/* Release 2: Staged Update Rollout Rings & Agent Resilience */}
       <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
             <Layers size={15} style={{ color: "var(--accent)" }} /> Staged Update Rollout Rings &amp; Agent Resilience
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -138,7 +138,7 @@ export function FleetOpsView({
                 style={{
                   padding: 12,
                   borderRadius: 8,
-                  background: "var(--bg-elevated)",
+                  background: "var(--bg-raised)",
                   border: "1px solid var(--border-hair)",
                   display: "flex",
                   flexWrap: "wrap",
@@ -149,7 +149,7 @@ export function FleetOpsView({
               >
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>{rol.name}</span>
+                    <span style={{ fontSize: 13, fontWeight: 500 }}>{rol.name}</span>
                     <StatusBadge status={rolloutStatusKind(rol.status)} label={rol.status} />
                     <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       ring: <strong>{rol.current_ring}</strong> ({rol.rings.join(" → ")})
@@ -269,12 +269,12 @@ export function FleetOpsView({
                   <tr key={dev.id}>
                     <td>
                       <div style={{ fontWeight: 500 }}>{dev.name}</div>
-                      <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{dev.id}</div>
+                      <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>{dev.id}</div>
                     </td>
                     <td>
                       <select
                         className="field mono"
-                        style={{ padding: "4px 8px", fontSize: 11.5, width: 110 }}
+                        style={{ padding: "4px 8px", fontSize: 12, width: 110 }}
                         value={dev.update_ring || "general"}
                         onChange={async (e) => {
                           const ring = e.target.value as "canary" | "early" | "general";
@@ -293,7 +293,7 @@ export function FleetOpsView({
                       </select>
                     </td>
                     <td>
-                      <span className="mono" style={{ fontSize: 11.5 }}>
+                      <span className="mono" style={{ fontSize: 12 }}>
                         {dev.agent_version || "—"}
                       </span>
                       {dev.version_drift && (
@@ -307,11 +307,11 @@ export function FleetOpsView({
                         </span>
                       )}
                     </td>
-                    <td className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                    <td className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                       {dev.poll_state?.poll_mode || dev.health}
                       {(dev.poll_state?.backoff_attempts ?? 0) > 0 && ` (backoff ×${dev.poll_state?.backoff_attempts})`}
                     </td>
-                    <td className="mono" style={{ fontSize: 11.5 }}>
+                    <td className="mono" style={{ fontSize: 12 }}>
                       {dev.spool_stats?.pending_count ?? 0} pending
                       {(dev.spool_stats?.oldest_pending_age_sec ?? 0) > 0 && ` · ${Math.round(dev.spool_stats!.oldest_pending_age_sec!)}s`}
                       {(dev.spool_stats?.dead_letter_count ?? 0) > 0 && ` · ${dev.spool_stats!.dead_letter_count} DLQ`}
@@ -332,7 +332,7 @@ export function FleetOpsView({
 
       {/* Multi-Node Broadcast Bus */}
       <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
           <Radio size={15} style={{ color: "var(--accent)" }} /> Multi-Node Command Broadcast
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -382,7 +382,7 @@ export function FleetOpsView({
             style={{
               padding: 12,
               borderRadius: 8,
-              background: "var(--bg-elevated)",
+              background: "var(--bg-raised)",
               border: "1px solid var(--border-hair)",
               fontSize: 12,
             }}
@@ -401,7 +401,7 @@ export function FleetOpsView({
               </Chip>
             </div>
             {broadcastBatch.tasks.map((t) => (
-              <div key={t.task_id} className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+              <div key={t.task_id} className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                 • {t.device_name} ({t.os || "?"}) → {t.status}
               </div>
             ))}
@@ -413,7 +413,7 @@ export function FleetOpsView({
       <div className="split-2">
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
               <Clock size={15} /> Scheduled Cron Jobs
             </span>
             <Button size="sm" onClick={() => setSchedOpen(true)}>
@@ -433,7 +433,7 @@ export function FleetOpsView({
                   style={{
                     padding: 12,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     display: "flex",
                     alignItems: "center",
@@ -442,7 +442,7 @@ export function FleetOpsView({
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{sc.name}</div>
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>{sc.name}</div>
                     <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                       every {sc.interval_seconds}s · {sc.tool} ({sc.device_id || "all"})
                     </div>
@@ -483,7 +483,7 @@ export function FleetOpsView({
 
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
               <Zap size={15} /> Self-Healing Metric Triggers
             </span>
             <Button size="sm" onClick={() => setTrigOpen(true)}>
@@ -503,7 +503,7 @@ export function FleetOpsView({
                   style={{
                     padding: 12,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     display: "flex",
                     alignItems: "center",
@@ -513,7 +513,7 @@ export function FleetOpsView({
                 >
                   <div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>{tr.name}</span>
+                      <span style={{ fontSize: 13, fontWeight: 500 }}>{tr.name}</span>
                       <StatusBadge
                         status={tr.enabled ? "ok" : "muted"}
                         label={tr.enabled ? "Armed" : "Off"}
@@ -587,7 +587,7 @@ export function FleetOpsView({
             onChange={(e) => setRolloutCommit(e.target.value)}
             placeholder="Target Signed Git Commit SHA (optional)"
           />
-          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
             Starts immediately on the <span className="mono">canary</span> ring, then promotes through <span className="mono">early</span> → <span className="mono">general</span> with health-gate auto-pause.
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>

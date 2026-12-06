@@ -14,7 +14,6 @@ import {
   Plus,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   Users,
@@ -280,7 +279,7 @@ export function WorkflowsView({
   }
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div
         style={{
           display: "flex",
@@ -291,10 +290,10 @@ export function WorkflowsView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Visual Workflow Studio &amp; Multi-Agent Coordinator
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Capability-aware autonomous task planning, blackboard context passing, visual DAG authoring, and device-level episodic learning.
           </p>
         </div>
@@ -336,8 +335,8 @@ export function WorkflowsView({
       <div className="split-2">
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
-              <Sparkles size={15} style={{ color: "var(--accent)" }} /> Autonomous Task Planner &amp; Supervisor Handoff
+            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
+              Autonomous Task Planner &amp; Supervisor Handoff
             </div>
             {generatedPlan && (
               <StatusBadge
@@ -379,7 +378,7 @@ export function WorkflowsView({
           <textarea
             rows={2}
             className="field"
-            placeholder="Describe autonomous goal (e.g., Inspect Windows accessibility tree, verify UI elements, and check system health)..."
+            placeholder="Describe autonomous goal (e.g., Inspect Windows accessibility tree, verify UI elements, and check system health)"
             value={handoffGoal}
             onChange={(e) => setHandoffGoal(e.target.value)}
           />
@@ -408,7 +407,7 @@ export function WorkflowsView({
                 }
               }}
             >
-              <Sparkles size={12} /> {planBusy ? "Synthesizing DAG..." : "Synthesize Plan into Visual Builder"}
+              {planBusy ? "Building plan" : "Build plan in visual builder"}
             </Button>
             <Button
               size="sm"
@@ -452,7 +451,7 @@ export function WorkflowsView({
         {/* Pillar 1, 2 & 7: Unified Device Intelligence & Device-Level Episodic Memory */}
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
               <Cpu size={15} style={{ color: "var(--accent)" }} /> Unified Device Intelligence ({handoffDevice})
             </div>
             {deviceIntel && (
@@ -483,12 +482,12 @@ export function WorkflowsView({
                   style={{
                     padding: 8,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
-                    fontSize: 11.5,
+                    fontSize: 12,
                   }}
                 >
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                  <div style={{ fontWeight: 500, marginBottom: 4 }}>
                     Recent Learned Device Memory ({deviceMemories.length}):
                   </div>
                   <div className="mono" style={{ color: "var(--text-secondary)", fontSize: 11 }}>
@@ -518,7 +517,7 @@ export function WorkflowsView({
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Layers size={16} style={{ color: "var(--accent)" }} />
-            <span style={{ fontSize: 14.5, fontWeight: 600 }}>Visual Workflow &amp; Context-Aware DAG Builder</span>
+            <span style={{ fontSize: 15, fontWeight: 500 }}>Visual Workflow &amp; Context-Aware DAG Builder</span>
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -643,7 +642,7 @@ export function WorkflowsView({
 
         <div className="split-2">
           <div>
-            <label style={{ display: "block", fontSize: 11.5, color: "var(--text-muted)", marginBottom: 4 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
               Workflow / Playbook Name
             </label>
             <input
@@ -654,7 +653,7 @@ export function WorkflowsView({
             />
           </div>
           <div>
-            <label style={{ display: "block", fontSize: 11.5, color: "var(--text-muted)", marginBottom: 4 }}>
+            <label style={{ display: "block", fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
               Default Target Device
             </label>
             <select
@@ -689,7 +688,7 @@ export function WorkflowsView({
                   style={{
                     padding: 14,
                     borderRadius: 10,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     display: "flex",
                     flexDirection: "column",
@@ -713,8 +712,8 @@ export function WorkflowsView({
                           borderRadius: 6,
                           background: "rgba(99, 102, 241, 0.16)",
                           color: "var(--accent)",
-                          fontSize: 11.5,
-                          fontWeight: 600,
+                          fontSize: 12,
+                          fontWeight: 500,
                         }}
                       >
                         #{idx + 1} · {step.step_id || `step_${idx + 1}`}
@@ -878,7 +877,7 @@ export function WorkflowsView({
               <Button size="sm" onClick={addStep}>
                 <Plus size={13} /> Add DAG Step
               </Button>
-              <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                 <ShieldCheck size={12} style={{ verticalAlign: "middle", marginRight: 4 }} />
                 Blackboard variables &amp; context guards are evaluated automatically before each step.
               </span>
@@ -890,7 +889,7 @@ export function WorkflowsView({
       {/* Role Catalog + Active & Historical Workflow Runs */}
       <div className="split-2">
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
             <Users size={15} /> Autonomous Role Catalog ({roles.length})
           </div>
           {roles.length === 0 ? (
@@ -905,11 +904,11 @@ export function WorkflowsView({
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 10,
-                    fontSize: 12.5,
+                    fontSize: 13,
                   }}
                 >
                   <div>
-                    <span className="mono" style={{ fontWeight: 600 }}>
+                    <span className="mono" style={{ fontWeight: 500 }}>
                       {r.name || r.role}
                     </span>
                     {r.description && (
@@ -935,8 +934,8 @@ export function WorkflowsView({
             style={{
               padding: "12px 16px",
               borderBottom: "1px solid var(--border-hair)",
-              fontSize: 13.5,
-              fontWeight: 600,
+              fontSize: 14,
+              fontWeight: 500,
             }}
           >
             Workflow &amp; DAG Executions
@@ -977,8 +976,8 @@ export function WorkflowsView({
                               style={{
                                 flex: 1,
                                 height: 6,
-                                borderRadius: 999,
-                                background: "var(--bg-elevated)",
+                                borderRadius: 6,
+                                background: "var(--bg-raised)",
                                 overflow: "hidden",
                               }}
                             >
@@ -986,7 +985,7 @@ export function WorkflowsView({
                                 style={{
                                   height: "100%",
                                   width: `${pct}%`,
-                                  background: wf.status === "failed" ? "var(--rose)" : "var(--accent)",
+                                  background: wf.status === "failed" ? "var(--err)" : "var(--accent)",
                                 }}
                               />
                             </div>
@@ -1057,13 +1056,13 @@ export function WorkflowsView({
                   style={{
                     padding: 10,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     fontSize: 12,
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                    <span className="mono" style={{ fontWeight: 600 }}>
+                    <span className="mono" style={{ fontWeight: 500 }}>
                       Step {String(res.index ?? idx + 1)}: {String(res.name || res.action || "")}
                     </span>
                     <StatusBadge
@@ -1072,7 +1071,7 @@ export function WorkflowsView({
                     />
                   </div>
                   {Boolean(res.error) && (
-                    <div style={{ color: "var(--rose)", fontSize: 11.5, marginBottom: 4 }}>
+                    <div style={{ color: "var(--err)", fontSize: 12, marginBottom: 4 }}>
                       Error: {String(res.error)}
                     </div>
                   )}

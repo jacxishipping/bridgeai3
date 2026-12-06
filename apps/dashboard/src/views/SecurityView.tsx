@@ -58,6 +58,7 @@ export function SecurityView({
   approvals,
   audit,
   devices,
+  density = "normal",
   onRefresh,
   onToast,
 }: {
@@ -65,6 +66,7 @@ export function SecurityView({
   approvals: ApprovalRecord[];
   audit: AuditRecord[];
   devices: DeviceRecord[];
+  density?: "compact" | "normal";
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
 }) {
@@ -182,19 +184,19 @@ export function SecurityView({
     meta: `${new Date(a.ts * 1000).toLocaleString()} · actor=${a.actor || "system"}`,
     color:
       a.decision === "allowed" || a.decision === "executed"
-        ? "var(--emerald)"
+        ? "var(--ok)"
         : a.decision === "denied"
-          ? "var(--rose)"
+          ? "var(--err)"
           : "var(--accent)",
   }));
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+        <h1 className="page-title">
           Security Policy, Allowlists &amp; Approvals
         </h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+        <p className="page-sub">
           Review Tier 3/4 human approvals with rule, device context, expiry, and blast radius; diff and simulate policies before publishing.
         </p>
       </div>
@@ -209,7 +211,7 @@ export function SecurityView({
             marginBottom: 12,
           }}
         >
-          <span style={{ fontSize: 13.5, fontWeight: 600 }}>Pending Human-in-the-Loop Approvals</span>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>Pending Human-in-the-Loop Approvals</span>
           <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
             {pendingApprovals.length} pending
           </span>
@@ -232,7 +234,7 @@ export function SecurityView({
                   style={{
                     padding: 14,
                     borderRadius: 8,
-                    background: "var(--bg-elevated)",
+                    background: "var(--bg-raised)",
                     border: "1px solid var(--border-hair)",
                     display: "flex",
                     flexDirection: "column",
@@ -241,7 +243,7 @@ export function SecurityView({
                 >
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                     <div>
-                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500 }}>
                         <span>{ap.tool || "task"}</span>
                         <StatusBadge status={(ap.tier ?? 3) >= 4 ? "err" : "warn"} label={`Tier ${ap.tier ?? 3}`} />
                         <StatusBadge status={expiry.expired ? "err" : "muted"} label={expiry.label} />
@@ -297,15 +299,15 @@ export function SecurityView({
                       borderRadius: 6,
                       background: "var(--bg-card)",
                       border: "1px solid var(--border-hair)",
-                      fontSize: 11.5,
+                      fontSize: 12,
                     }}
                   >
                     <div>
-                      <div style={{ color: "var(--text-muted)", fontSize: 10.5 }}>Rule / Reason</div>
+                      <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Rule / Reason</div>
                       <div className="mono">{ap.reason || `Tier ${ap.tier ?? 3} requires explicit human approval`}</div>
                     </div>
                     <div>
-                      <div style={{ color: "var(--text-muted)", fontSize: 10.5 }}>Device Context</div>
+                      <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Device Context</div>
                       <div className="mono">
                         {dev
                           ? `${dev.name} (${dev.os || "node"} · ${dev.status}${dev.group ? ` · grp:${dev.group}` : ""})`
@@ -313,7 +315,7 @@ export function SecurityView({
                       </div>
                     </div>
                     <div>
-                      <div style={{ color: "var(--text-muted)", fontSize: 10.5 }}>Blast Radius</div>
+                      <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Blast Radius</div>
                       <div className="mono">
                         1 endpoint ({dev?.name || ap.device_id || "local"})
                       </div>
@@ -322,7 +324,7 @@ export function SecurityView({
 
                   {ap.args_json && (
                     <div>
-                      <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginBottom: 4 }}>
+                      <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 4 }}>
                         Exact Invocation Arguments:
                       </div>
                       <pre className="terminal" style={{ margin: 0, padding: 10, fontSize: 11 }}>
@@ -341,8 +343,8 @@ export function SecurityView({
       <div className="split-2">
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: 13.5, fontWeight: 600 }}>Global Execution Policy</span>
-            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+            <span style={{ fontSize: 14, fontWeight: 500 }}>Global Execution Policy</span>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
               v{policyVersion} · {inheritingDevices.length} inheriting
             </span>
           </div>
@@ -395,7 +397,7 @@ export function SecurityView({
             <TagInput
               tags={policy.allowed_apps ?? []}
               onChange={(apps) => setPolicy((p) => ({ ...p, allowed_apps: apps }))}
-              placeholder="Add app binary + Enter..."
+              placeholder="Add app binary + Enter"
             />
           </div>
 
@@ -442,7 +444,7 @@ export function SecurityView({
         </SurfaceCard>
 
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-          <span style={{ fontSize: 13.5, fontWeight: 600 }}>Policy Simulator (Dry-Run)</span>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>Policy Simulator (Dry-Run)</span>
           <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
             Test how the policy engine evaluates any tool under your draft toggles without executing anything.
           </p>
@@ -452,7 +454,7 @@ export function SecurityView({
               className="field mono"
               value={simTool}
               onChange={(e) => setSimTool(e.target.value)}
-              placeholder="run_shell, mouse_click, read_file..."
+              placeholder="run_shell, mouse_click, read_file"
             />
             <Button
               onClick={async () => {
@@ -473,7 +475,7 @@ export function SecurityView({
 
           {history.length > 0 && (
             <div style={{ marginTop: 4 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
                 Recent Policy Versions ({history.length})
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 120, overflowY: "auto" }}>
@@ -491,14 +493,14 @@ export function SecurityView({
       {/* Audit Preview & Guardrail Accordion */}
       <div className="split-wide">
         <SurfaceCard style={{ padding: 18 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 14 }}>
+          <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 14 }}>
             Recent Security Decisions
           </div>
           <TimelineFeed items={timelineItems} />
         </SurfaceCard>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)" }}>
+          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)" }}>
             Guardrail Reference
           </span>
           <Accordion
@@ -539,7 +541,7 @@ export function SecurityView({
           />
 
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
               Policy Diff ({policyDiffs.length} field{policyDiffs.length === 1 ? "" : "s"} changed)
             </div>
             {policyDiffs.length === 0 ? (
@@ -547,8 +549,8 @@ export function SecurityView({
                 No toggle differences detected against live v{policyVersion}.
               </div>
             ) : (
-              <SurfaceCard style={{ overflow: "hidden" }}>
-                <table className="saas-table" style={{ fontSize: 11.5 }}>
+              <SurfaceCard style={{ overflow: "hidden" }} className={`density-${density}`}>
+                <table className="saas-table" style={{ fontSize: 12 }}>
                   <thead>
                     <tr>
                       <th>Setting</th>
@@ -566,11 +568,11 @@ export function SecurityView({
                         <td
                           className="mono"
                           style={{
-                            fontWeight: 600,
-                            color: d.widened ? "var(--amber)" : "var(--emerald)",
+                            fontWeight: 500,
+                            color: d.widened ? "var(--warn)" : "var(--ok)",
                           }}
                         >
-                          {JSON.stringify(d.after)} {d.widened ? "▲ wider" : ""}
+                          {JSON.stringify(d.after)} {d.widened ? "widened" : ""}
                         </td>
                       </tr>
                     ))}
@@ -581,14 +583,14 @@ export function SecurityView({
           </div>
 
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
               Pre-Publish Simulation Results
             </div>
             {reviewLoading ? (
               <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Simulating representative tools...</div>
             ) : (
-              <SurfaceCard style={{ overflow: "hidden" }}>
-                <table className="saas-table" style={{ fontSize: 11.5 }}>
+              <SurfaceCard style={{ overflow: "hidden" }} className={`density-${density}`}>
+                <table className="saas-table" style={{ fontSize: 12 }}>
                   <thead>
                     <tr>
                       <th>Tool</th>

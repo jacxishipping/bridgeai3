@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, X } from "lucide-react";
+import { useFocusTrap } from "./SessionState";
 
 export function Button({
   variant = "default",
@@ -84,37 +85,20 @@ export function StatusBadge({
         : status === "err"
           ? "status-err"
           : "status-muted";
-  const dotBg =
-    status === "warn"
-      ? "var(--amber)"
-      : status === "err"
-        ? "var(--rose)"
-        : "var(--text-muted)";
+  const lamp = `lamp lamp-${status}`;
 
   return (
     <span
-      className={`mono ${cls}`}
+      className={cls}
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 7,
+        gap: 8,
         fontSize: 12,
         fontWeight: 500,
       }}
     >
-      {status === "ok" ? (
-        <span className="pulse-dot" />
-      ) : (
-        <span
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: "50%",
-            background: dotBg,
-            display: "inline-block",
-          }}
-        />
-      )}
+      <span className={lamp} aria-hidden="true" />
       {text}
     </span>
   );
@@ -149,7 +133,7 @@ export function Toggle({
         className={`toggle ${checked ? "on" : ""}`}
         onClick={() => !disabled && onChange(!checked)}
       />
-      {label && <span style={{ fontSize: 12.5 }}>{label}</span>}
+      {label && <span style={{ fontSize: 13 }}>{label}</span>}
     </label>
   );
 }
@@ -186,7 +170,7 @@ export function UnderlineTabs<T extends string>({
 
 export function Sparkline({
   values,
-  stroke = "#6366F1",
+  stroke = "var(--chart-1)",
   height = 44,
   emptyLabel = "No telemetry samples yet",
 }: {
@@ -195,28 +179,28 @@ export function Sparkline({
   height?: number;
   emptyLabel?: string;
 }) {
-  const gradId = useId();
   const valid = values.filter((v) => Number.isFinite(v));
   if (valid.length < 2) {
     return (
       <div
         role="status"
         style={{
-          height,
+          height: valid.length === 1 ? height : Math.min(height, 72),
           display: "flex",
-          alignItems: "center",
+          alignItems: "flex-start",
           justifyContent: "space-between",
-          padding: "0 10px",
+          gap: 12,
+          padding: "12px 14px",
           borderRadius: 8,
           border: "1px dashed var(--border-hair)",
-          background: "var(--bg-elevated)",
-          fontSize: 11.5,
+          background: "var(--bg-raised)",
+          fontSize: 12,
           color: "var(--text-muted)",
         }}
       >
-        <span>{emptyLabel}</span>
+        <span style={{ lineHeight: 1.5 }}>{emptyLabel}</span>
         {valid.length === 1 && (
-          <span className="mono" style={{ color: "var(--text-secondary)", fontWeight: 600 }}>
+          <span className="mono" style={{ color: "var(--text-secondary)", flexShrink: 0 }}>
             Latest: {valid[0].toFixed(1)}%
           </span>
         )}
@@ -239,20 +223,11 @@ export function Sparkline({
 
   return (
     <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height, display: "block" }}>
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={stroke} stopOpacity="0.24" />
-          <stop offset="100%" stopColor={stroke} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={`${d} L ${w},${h} L 0,${h} Z`} fill={`url(#${gradId})`} />
       <path
-        key={d}
-        className="spark-line"
         d={d}
         fill="none"
         stroke={stroke}
-        strokeWidth="1.75"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -274,27 +249,27 @@ export function StateBanner({
   const palette: Record<typeof kind, { border: string; bg: string; accent: string; badge: string }> = {
     empty: {
       border: "var(--border-hair)",
-      bg: "var(--bg-elevated)",
+      bg: "var(--bg-raised)",
       accent: "var(--text-secondary)",
-      badge: "EMPTY",
+      badge: "Empty",
     },
     offline: {
-      border: "rgba(239, 68, 68, 0.35)",
-      bg: "rgba(239, 68, 68, 0.08)",
-      accent: "var(--rose)",
-      badge: "OFFLINE",
+      border: "rgba(229, 72, 77, 0.35)",
+      bg: "rgba(229, 72, 77, 0.08)",
+      accent: "var(--err)",
+      badge: "Offline",
     },
     denied: {
-      border: "rgba(245, 158, 11, 0.4)",
-      bg: "rgba(245, 158, 11, 0.08)",
-      accent: "var(--amber)",
-      badge: "DENIED",
+      border: "rgba(224, 163, 60, 0.4)",
+      bg: "rgba(224, 163, 60, 0.08)",
+      accent: "var(--warn)",
+      badge: "Denied",
     },
     degraded: {
-      border: "rgba(245, 158, 11, 0.4)",
-      bg: "rgba(245, 158, 11, 0.08)",
-      accent: "var(--amber)",
-      badge: "DEGRADED",
+      border: "rgba(224, 163, 60, 0.4)",
+      bg: "rgba(224, 163, 60, 0.08)",
+      accent: "var(--warn)",
+      badge: "Degraded",
     },
   };
   const p = palette[kind];
@@ -315,11 +290,10 @@ export function StateBanner({
       }}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, fontWeight: 600 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500 }}>
           <span
-            className="mono"
             style={{
-              fontSize: 10,
+              fontSize: 11,
               padding: "1px 6px",
               borderRadius: 4,
               border: `1px solid ${p.border}`,
@@ -340,7 +314,7 @@ export function StateBanner({
 export function TagInput({
   tags,
   onChange,
-  placeholder = "Add tag + Enter...",
+  placeholder = "Add tag",
 }: {
   tags: string[];
   onChange: (next: string[]) => void;
@@ -395,6 +369,7 @@ export function Accordion({
   items: Array<{ title: string; body: string }>;
 }) {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
+  // ChevronDown is the open/close affordance — rotated when expanded.
   return (
     <div className="surface" style={{ overflow: "hidden" }}>
       {items.map((item, idx) => {
@@ -420,16 +395,22 @@ export function Accordion({
                 border: 0,
                 padding: 0,
                 color: "var(--text-primary)",
-                fontSize: 12.5,
+                fontSize: 13,
                 fontWeight: 500,
                 cursor: "pointer",
                 textAlign: "left",
               }}
             >
               <span>{item.title}</span>
-              <span className="mono" style={{ color: "var(--text-muted)", fontSize: 14 }}>
-                {isOpen ? "−" : "+"}
-              </span>
+              <ChevronDown
+                size={16}
+                aria-hidden="true"
+                style={{
+                  color: "var(--text-muted)",
+                  transform: isOpen ? "rotate(180deg)" : "none",
+                  transition: "transform var(--t-menu) var(--ease)",
+                }}
+              />
             </button>
             {isOpen && (
               <div
@@ -490,7 +471,7 @@ export function TimelineFeed({
             )}
           </div>
           <div style={{ paddingBottom: idx < items.length - 1 ? 14 : 2 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 500 }}>{item.title}</div>
+            <div style={{ fontSize: 13, fontWeight: 500 }}>{item.title}</div>
             <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
               {item.meta}
             </div>
@@ -589,7 +570,7 @@ export function DropdownMenu({
               >
                 <span style={{ flex: 1 }}>{entry.label}</span>
                 {entry.shortcut && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                     {entry.shortcut}
                   </span>
                 )}
@@ -617,14 +598,9 @@ export function SlideOverDrawer({
   footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  // Trap focus in and restore it on close, so a keyboard user is not left
+  // behind the drawer when it dismisses.
+  const panelRef = useFocusTrap(open, onClose);
 
   if (!open) return null;
 
@@ -637,9 +613,11 @@ export function SlideOverDrawer({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         className="surface drawer-panel"
         style={{
           width: "min(440px, 100vw)",
@@ -664,16 +642,16 @@ export function SlideOverDrawer({
           }}
         >
           <div>
-            <div style={{ fontSize: 14, fontWeight: 600 }}>{title}</div>
+            <div style={{ fontSize: 14, fontWeight: 500 }}>{title}</div>
             {subtitle && (
-              <div className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
+              <div className="mono" style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
                 {subtitle}
               </div>
             )}
           </div>
-          <Chip onClick={onClose} aria-label="Close drawer">
-            ✕
-          </Chip>
+          <Button size="icon" variant="ghost" onClick={onClose} aria-label="Close drawer">
+            <X size={16} aria-hidden="true" />
+          </Button>
         </div>
 
         <div style={{ flex: 1, overflowY: "auto", padding: 20 }}>{children}</div>
@@ -710,18 +688,7 @@ export function Modal({
   maxWidth?: number;
   children: React.ReactNode;
 }) {
-  useEffect(() => {
-    if (!open) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      prevFocused?.focus?.();
-    };
-  }, [open, onClose]);
+  const panelRef = useFocusTrap(open, onClose);
 
   if (!open) return null;
 
@@ -734,9 +701,11 @@ export function Modal({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         className="surface modal-card"
         style={{ width: "100%", maxWidth, padding: 20 }}
       >
@@ -748,8 +717,13 @@ export function Modal({
             marginBottom: 14,
           }}
         >
-          <span style={{ fontSize: 14, fontWeight: 600 }}>{title}</span>
-          <Chip onClick={onClose} aria-label="Close dialog">Esc</Chip>
+          <span style={{ fontSize: 14, fontWeight: 500 }}>{title}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="kbd" aria-hidden="true">Esc</span>
+            <Button size="icon" variant="ghost" onClick={onClose} aria-label="Close dialog">
+              <X size={16} aria-hidden="true" />
+            </Button>
+          </div>
         </div>
         {children}
       </div>
@@ -790,7 +764,7 @@ export function ToastBanner({ message }: { message: string | null }) {
         bottom: 20,
         zIndex: 80,
         padding: "10px 14px",
-        fontSize: 12.5,
+        fontSize: 13,
         fontWeight: 500,
         boxShadow: "0 12px 30px rgba(0,0,0,0.3)",
       }}

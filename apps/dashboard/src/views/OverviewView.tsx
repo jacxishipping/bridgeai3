@@ -1,25 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, Bell, Check, Cpu, Download, HardDrive, Monitor, Terminal, Zap } from "lucide-react";
+import { Download, Terminal, Zap } from "lucide-react";
 import type { ApiClient } from "../api";
 import type {
   AuditRecord,
+  Density,
   DeviceIntelligenceProfile,
   DeviceRecord,
   FleetTelemetrySummary,
   FleetTrendsReport,
-  IncidentRecord,
   NavSection,
   TaskRecord,
 } from "../types";
 import {
   Button,
   Chip,
-  Sparkline,
-  StateBanner,
   StatusBadge,
   SurfaceCard,
   TimelineFeed,
 } from "../components/ui";
+import { TimeSeriesChart, type Sample } from "../components/TimeSeriesChart";
+import { LiveLamp } from "../components/Freshness";
+import { FirstRun } from "../components/EmptyState";
+import { fmtClock, fmtDate } from "../lib/format";
+import type { StalenessState } from "../lib/useStaleness";
 
 export function OverviewView({
   api,
@@ -29,6 +32,10 @@ export function OverviewView({
   telemetry,
   latencyMs,
   emergencyStop,
+  liveSamples,
+  freshness,
+  density,
+  incidentCount,
   onNavigate,
   onInspectDevice,
   onToast,
@@ -40,13 +47,15 @@ export function OverviewView({
   telemetry: FleetTelemetrySummary | null;
   latencyMs: number | null;
   emergencyStop: boolean;
+  liveSamples: Sample[];
+  freshness: StalenessState;
+  density: Density;
+  incidentCount: number;
   onNavigate: (sec: NavSection) => void;
   onInspectDevice: (device: DeviceRecord) => void;
   onToast: (msg: string) => void;
 }) {
   const [trends, setTrends] = useState<FleetTrendsReport | null>(null);
-  const [incidents, setIncidents] = useState<IncidentRecord[]>([]);
-  const [incBusyId, setIncBusyId] = useState<string | null>(null);
   const [fleetIntel, setFleetIntel] = useState<{
     fleet_health_score: number;
     total_anomalies: number;
@@ -55,14 +64,13 @@ export function OverviewView({
   } | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
 
-  const loadAnalyticsAndIncidents = useCallback(async () => {
-    const [tr, inc, intel] = await Promise.all([
+  // Incidents have their own view now; Overview only shows the count from App.
+  const loadAnalytics = useCallback(async () => {
+    const [tr, intel] = await Promise.all([
       api.getFleetTrends(14).catch(() => null),
-      api.listIncidents(false).catch(() => null),
       api.getFleetIntelligence().catch(() => null),
     ]);
     if (tr) setTrends(tr);
-    if (inc) setIncidents(inc.items || []);
     if (intel) {
       setFleetIntel({
         fleet_health_score: intel.fleet_health_score,
@@ -74,8 +82,8 @@ export function OverviewView({
   }, [api]);
 
   useEffect(() => {
-    void loadAnalyticsAndIncidents();
-  }, [loadAnalyticsAndIncidents, tasks.length, devices.length]);
+    void loadAnalytics();
+  }, [loadAnalytics, tasks.length, devices.length]);
 
   const intelByDevice = useMemo(() => {
     const map = new Map<string, DeviceIntelligenceProfile>();
@@ -112,18 +120,6 @@ export function OverviewView({
     }
   }
 
-  async function handleIncidentAction(inc: IncidentRecord, action: "ack" | "resolve") {
-    setIncBusyId(inc.id);
-    try {
-      await api.updateIncident(inc.id, { action });
-      onToast(`${action === "ack" ? "Acknowledged" : "Resolved"} ${inc.title}`);
-      await loadAnalyticsAndIncidents();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to update incident");
-    } finally {
-      setIncBusyId(null);
-    }
-  }
   const onlineDevices = devices.filter((d) => d.status === "online" && !d.revoked).length;
   const pendingOrRunning = tasks.filter(
     (t) => t.status === "queued" || t.status === "running" || t.status === "needs_approval",
@@ -133,26 +129,41 @@ export function OverviewView({
   const avgCpu = telemetry?.avg_cpu_percent;
   const avgMem = telemetry?.avg_memory_percent;
 
-  // Release 3 truthfulness: only plot real per-device telemetry readings — never invent placeholder curves.
-  const cpuSeries = useMemo(() => {
-    const samples = (telemetry?.devices ?? [])
-      .map((d) => d.telemetry?.cpu_percent)
-      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-    return samples;
-  }, [telemetry]);
-
-  const memSeries = useMemo(() => {
-    const samples = (telemetry?.devices ?? [])
-      .map((d) => d.telemetry?.memory_percent)
-      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-    return samples;
-  }, [telemetry]);
+  // Real daily points from fleet analytics. `date` is a real calendar day, so
+  // the x-axis is wall-clock time — never a sample index pretending to be one.
+  const trendSamples = useMemo<Sample[]>(
+    () =>
+      (trends?.trends ?? []).map((p) => ({
+        t: Date.parse(`${p.date}T00:00:00Z`) || 0,
+        values: {
+          cpu: typeof p.avg_cpu_percent === "number" ? p.avg_cpu_percent : null,
+          mem: typeof p.avg_memory_percent === "number" ? p.avg_memory_percent : null,
+        },
+      })),
+    [trends],
+  );
 
   const reportingNodes = useMemo(
     () =>
       (telemetry?.devices ?? []).filter(
         (d) => typeof d.telemetry?.cpu_percent === "number" || typeof d.telemetry?.memory_percent === "number",
       ).length,
+    [telemetry],
+  );
+
+  // Real per-node readings only, highest CPU first. Never fabricated samples.
+  const rankedNodes = useMemo(
+    () =>
+      [...(telemetry?.devices ?? [])]
+        .filter(
+          (d) =>
+            typeof d.telemetry?.cpu_percent === "number" ||
+            typeof d.telemetry?.memory_percent === "number",
+        )
+        .sort(
+          (a, b) => (b.telemetry?.cpu_percent ?? -1) - (a.telemetry?.cpu_percent ?? -1),
+        )
+        .slice(0, 8),
     [telemetry],
   );
 
@@ -164,9 +175,9 @@ export function OverviewView({
     }`,
     color:
       a.decision === "allowed" || a.decision === "executed"
-        ? "var(--emerald)"
+        ? "var(--ok)"
         : a.decision === "denied"
-          ? "var(--rose)"
+          ? "var(--err)"
           : "var(--accent)",
   }));
 
@@ -182,205 +193,226 @@ export function OverviewView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Fleet Overview
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Real-time control plane telemetry, active nodes, and recent execution stream.
           </p>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+        <div className="link-stat-value" style={{ flexWrap: "wrap", gap: 16 }}>
           {fleetIntel && (
-            <StatusBadge
-              status={
-                fleetIntel.fleet_health_score >= 80
-                  ? "ok"
-                  : fleetIntel.fleet_health_score >= 50
-                    ? "warn"
-                    : "err"
-              }
-              label={`Fleet Health ${fleetIntel.fleet_health_score}/100 · ${fleetIntel.optimal_devices} optimal · ${fleetIntel.total_anomalies} anomalies`}
-            />
+            <span className="mono tnum" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <span
+                className={`lamp ${
+                  fleetIntel.fleet_health_score >= 80
+                    ? "lamp-ok"
+                    : fleetIntel.fleet_health_score >= 50
+                      ? "lamp-warn"
+                      : "lamp-err"
+                }`}
+                aria-hidden="true"
+              />
+              {fleetIntel.fleet_health_score}/100 health
+              <span style={{ color: "var(--text-muted)" }}>
+                · {fleetIntel.optimal_devices} optimal · {fleetIntel.total_anomalies} anomalies
+              </span>
+            </span>
           )}
-          <StatusBadge
-            status={reportingNodes > 0 ? "ok" : "muted"}
-            label={
-              reportingNodes > 0
-                ? `Live telemetry · ${reportingNodes} node${reportingNodes === 1 ? "" : "s"}`
-                : "No live telemetry yet"
-            }
-          />
+          <span className="mono" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <span className={`lamp ${reportingNodes > 0 ? "lamp-ok" : ""}`} aria-hidden="true" />
+            {reportingNodes > 0
+              ? `${reportingNodes} node${reportingNodes === 1 ? "" : "s"} reporting`
+              : "No telemetry"}
+          </span>
+          {incidentCount > 0 && (
+            <button
+              type="button"
+              className="link-stat-value mono"
+              style={{ background: "transparent", border: 0, cursor: "pointer", color: "var(--warn)", padding: 0 }}
+              onClick={() => onNavigate("incidents")}
+            >
+              <span className="lamp lamp-warn" aria-hidden="true" />
+              {incidentCount} incident{incidentCount === 1 ? "" : "s"}
+            </button>
+          )}
+        </div>
         </div>
       </div>
 
       {devices.length === 0 && (
-        <StateBanner
-          kind="empty"
-          title="No endpoints enrolled yet"
-          detail="Live fleet telemetry and task execution appear here once you enroll at least one Windows, Linux, or macOS agent."
+        <FirstRun
+          step={1}
+          total={3}
+          title="Enroll one node"
+          detail="Nothing streams until a device is enrolled. Install the agent on a machine you want the console to manage — one is enough to start."
+          command={{
+            label: "Linux and macOS",
+            os: "linux",
+            text: `curl -sSL ${typeof window !== "undefined" ? window.location.origin : ""}/install.sh | sudo bash -s -- --control-url ${typeof window !== "undefined" ? window.location.origin : ""} --admin-token <token>`,
+          }}
           action={
             <Button size="sm" variant="primary" onClick={() => onNavigate("devices")}>
-              Enroll First Node
+              Open enrollment
             </Button>
           }
         />
       )}
 
-      {/* KPI Row */}
+      {/* Stats — label, figure, change. Numbers only. Figures announce on
+          change so a screen reader is not left staring at a moving number. */}
       <div className="kpi-grid">
-        <SurfaceCard lift style={{ padding: 16 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: 12,
-              color: "var(--text-muted)",
-              marginBottom: 8,
-            }}
-          >
-            <span>Enrolled Nodes</span>
-            <Monitor size={14} />
-          </div>
-          <div className="mono tnum" style={{ fontSize: 22, fontWeight: 600 }}>
+        <SurfaceCard className="stat">
+          <span className="stat-label">Enrolled nodes</span>
+          <span className="stat-value tnum" aria-live="polite">
             {onlineDevices}
-            <span style={{ fontSize: 13, color: "var(--text-muted)", fontWeight: 400 }}>
-              {" "}
-              / {devices.length} online
-            </span>
-          </div>
+          </span>
+          <span className="stat-delta">
+            of {devices.length} reporting
+            {reportingNodes > 0 ? ` · ${reportingNodes} with telemetry` : ""}
+          </span>
         </SurfaceCard>
 
-        <SurfaceCard lift style={{ padding: 16 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: 12,
-              color: "var(--text-muted)",
-              marginBottom: 8,
-            }}
-          >
-            <span>Control Plane Latency</span>
-            <span className="pulse-dot" />
-          </div>
-          <div className="mono tnum status-ok" style={{ fontSize: 22, fontWeight: 600 }}>
+        <SurfaceCard className="stat">
+          <span className="stat-label">Control plane latency</span>
+          <span className="stat-value lead tnum" aria-live="polite">
             {latencyMs !== null ? `${latencyMs} ms` : "—"}
-          </div>
+          </span>
+          <span className="stat-delta">
+            <LiveLamp freshness={freshness.freshness} ariaLabel={`Telemetry ${freshness.freshness}`} />{" "}
+            {latencyMs !== null ? "Round trip" : "Not connected"}
+          </span>
         </SurfaceCard>
 
-        <SurfaceCard lift style={{ padding: 16 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: 12,
-              color: "var(--text-muted)",
-              marginBottom: 8,
-            }}
-          >
-            <span>Active / Queued Tasks</span>
-            <Activity size={14} />
-          </div>
-          <div className="mono tnum" style={{ fontSize: 22, fontWeight: 600 }}>
+        <SurfaceCard className="stat">
+          <span className="stat-label">Active and queued tasks</span>
+          <span className="stat-value tnum" aria-live="polite">
             {pendingOrRunning}
-            <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 400 }}>
-              {" "}
-              ({failedTasks} failed)
-            </span>
-          </div>
+          </span>
+          <span className="stat-delta">{failedTasks} failed</span>
         </SurfaceCard>
 
-        <SurfaceCard lift style={{ padding: 16 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: 12,
-              color: "var(--text-muted)",
-              marginBottom: 8,
-            }}
-          >
-            <span>Global Guardrail State</span>
-            <HardDrive size={14} />
-          </div>
-          <div style={{ paddingTop: 4 }}>
+        <SurfaceCard className="stat">
+          <span className="stat-label">Guardrail</span>
+          <span className="stat-value" style={{ fontSize: 20 }}>
             <StatusBadge
               status={emergencyStop ? "err" : "ok"}
-              label={emergencyStop ? "LOCKDOWN ACTIVE" : "Armed & Enforcing"}
+              label={emergencyStop ? "Lockdown active" : "Armed and enforcing"}
             />
-          </div>
+          </span>
+          <span className="stat-delta">
+            {emergencyStop ? "Fleet control is halted" : "Policy is enforced"}
+          </span>
         </SurfaceCard>
       </div>
 
-      {/* Sparklines Row */}
-      <div className="split-2">
-        <SurfaceCard lift style={{ padding: 18 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 10,
-            }}
-          >
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 12.5,
-                fontWeight: 500,
-                color: "var(--text-secondary)",
-              }}
-            >
-              <Cpu size={14} /> Fleet CPU Across Reporting Nodes
-            </span>
-            <span className="mono status-ok" style={{ fontSize: 12.5, fontWeight: 600 }}>
-              {typeof avgCpu === "number" ? `${avgCpu.toFixed(1)}% avg` : "No telemetry"}
-            </span>
-          </div>
-          <Sparkline
-            values={cpuSeries}
-            stroke="#6366F1"
-            emptyLabel="Requires ≥2 nodes reporting CPU telemetry"
+      {/* One lead chart, then a narrower list — never two equal charts.
+          The lead is a real daily window from fleet analytics (dates, not
+          sample indices). The live buffer below it is explicitly labelled
+          "since page load" so nobody reads it as history it is not. */}
+      <div className="split-wide">
+        <SurfaceCard className="chart-frame">
+          <TimeSeriesChart
+            title="Fleet CPU and memory"
+            caption={
+              trends
+                ? trends.summary.total_devices > 0
+                  ? `Daily average across ${trends.summary.total_devices} enrolled node${trends.summary.total_devices === 1 ? "" : "s"} · last ${trends.days} days`
+                  : `No nodes enrolled yet · last ${trends.days} days`
+                : "Daily average across enrolled nodes"
+            }
+            emptyLabel={
+              reportingNodes > 0
+                ? "Telemetry is arriving but no daily window is available yet"
+                : "Needs at least two nodes reporting CPU telemetry"
+            }
+            height={240}
+            yMin={0}
+            yMax={100}
+            formatX={fmtDate}
+            samples={trendSamples}
+            series={[
+              { key: "cpu", label: "Fleet CPU", color: "var(--chart-1)", unit: "%" },
+              { key: "mem", label: "Fleet memory", color: "var(--chart-2)", unit: "%" },
+            ]}
+          />
+          <TimeSeriesChart
+            title="Live this session"
+            caption={`Collected since page load · ${liveSamples.length} sample${liveSamples.length === 1 ? "" : "s"} · one per poll`}
+            emptyLabel="Live samples accumulate here as the console polls, one per interval"
+            height={80}
+            yMin={0}
+            yMax={100}
+            formatX={fmtClock}
+            samples={liveSamples}
+            series={[
+              { key: "cpu", label: "CPU", color: "var(--chart-1)", unit: "%" },
+              { key: "mem", label: "Memory", color: "var(--chart-2)", unit: "%" },
+            ]}
           />
         </SurfaceCard>
 
-        <SurfaceCard lift style={{ padding: 18 }}>
+        <SurfaceCard style={{ overflow: "hidden" }}>
           <div
             style={{
               display: "flex",
               alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 10,
+              gap: "var(--s3)",
+              height: 36,
+              padding: "0 var(--s5)",
+              borderBottom: "1px solid var(--border-hair)",
+              fontSize: 13,
             }}
           >
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 12.5,
-                fontWeight: 500,
-                color: "var(--text-secondary)",
-              }}
-            >
-              <HardDrive size={14} /> Fleet Memory Across Reporting Nodes
-            </span>
-            <span className="mono" style={{ fontSize: 12.5, fontWeight: 600, color: "var(--emerald)" }}>
-              {typeof avgMem === "number" ? `${avgMem.toFixed(1)}% avg` : "No telemetry"}
-            </span>
+            <span style={{ flex: 1 }}>Nodes by load</span>
+            <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)", width: 44, textAlign: "right" }}>cpu</span>
+            <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)", width: 44, textAlign: "right" }}>mem</span>
           </div>
-          <Sparkline
-            values={memSeries}
-            stroke="#10B981"
-            emptyLabel="Requires ≥2 nodes reporting memory telemetry"
-          />
+          <div style={{ padding: "var(--s2) 0" }}>
+            {rankedNodes.length === 0 ? (
+              <div style={{ padding: "var(--s5)", fontSize: 12, color: "var(--text-muted)" }}>
+                No nodes reporting yet
+              </div>
+            ) : (
+              rankedNodes.map((d) => (
+                <div
+                  key={d.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "var(--s3)",
+                    height: density === "compact" ? 28 : 36,
+                    padding: "0 var(--s5)",
+                  }}
+                >
+                  <span
+                    className={`lamp ${d.is_online ? "lamp-ok" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      fontSize: 13,
+                    }}
+                  >
+                    {d.name}
+                  </span>
+                  <span className="mono tnum" style={{ fontSize: 12, color: "var(--text-secondary)", width: 44, textAlign: "right" }}>
+                    {typeof d.telemetry?.cpu_percent === "number" ? `${d.telemetry.cpu_percent.toFixed(0)}%` : "—"}
+                  </span>
+                  <span className="mono tnum" style={{ fontSize: 12, color: "var(--text-muted)", width: 44, textAlign: "right" }}>
+                    {typeof d.telemetry?.memory_percent === "number" ? `${d.telemetry.memory_percent.toFixed(0)}%` : "—"}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
         </SurfaceCard>
       </div>
 
@@ -396,7 +428,7 @@ export function OverviewView({
               justifyContent: "space-between",
             }}
           >
-            <span style={{ fontSize: 13.5, fontWeight: 600 }}>Workstations &amp; Agents</span>
+            <span style={{ fontSize: 14, fontWeight: 500 }}>Workstations &amp; Agents</span>
             <Button size="sm" variant="ghost" onClick={() => onNavigate("devices")}>
               Manage Fleet
             </Button>
@@ -502,7 +534,7 @@ export function OverviewView({
                 marginBottom: 14,
               }}
             >
-              <span style={{ fontSize: 13.5, fontWeight: 600 }}>Audit Activity</span>
+              <span style={{ fontSize: 14, fontWeight: 500 }}>Audit Activity</span>
               <Button size="sm" variant="ghost" onClick={() => onNavigate("security")}>
                 View Ledger
               </Button>
@@ -517,7 +549,7 @@ export function OverviewView({
                 alignItems: "center",
                 gap: 6,
                 marginBottom: 8,
-                color: "#94a3b8",
+                color: "var(--text-muted)",
                 fontSize: 11,
               }}
             >
@@ -525,15 +557,15 @@ export function OverviewView({
             </div>
             {tasks.slice(0, 4).map((t) => (
               <div key={t.id} style={{ marginBottom: 4 }}>
-                <span style={{ color: "#64748b" }}>[{t.id.slice(0, 8)}]</span>{" "}
+                <span style={{ color: "var(--text-muted)" }}>[{t.id.slice(0, 8)}]</span>{" "}
                 <span
                   style={{
                     color:
                       t.status === "completed"
-                        ? "#34d399"
+                        ? "var(--ok)"
                         : t.status === "failed"
-                          ? "#f87171"
-                          : "#fbbf24",
+                          ? "var(--err)"
+                          : "var(--warn)",
                   }}
                 >
                   [{t.status.toUpperCase()}]
@@ -542,7 +574,7 @@ export function OverviewView({
               </div>
             ))}
             {tasks.length === 0 && (
-              <div style={{ color: "#64748b" }}>Waiting for task dispatches...</div>
+              <div style={{ color: "var(--text-muted)" }}>Waiting for task dispatches...</div>
             )}
           </div>
         </div>
@@ -550,88 +582,81 @@ export function OverviewView({
 
       {/* Release 4: Incident Inbox + Daily Fleet Trends & CSV Export */}
       <div className="split-2">
-        <SurfaceCard style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 600 }}>
-              <Bell size={14} style={{ color: incidents.length > 0 ? "var(--amber)" : "var(--text-muted)" }} />
-              Incident Inbox ({incidents.length})
-            </span>
-            <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              Failed tasks · Offline nodes · Expired approvals
-            </span>
-          </div>
-          {incidents.length === 0 ? (
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              No open incidents across your fleet.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 240, overflowY: "auto" }}>
-              {incidents.slice(0, 6).map((inc) => (
-                <div
-                  key={inc.id}
-                  style={{
-                    padding: 10,
-                    borderRadius: 8,
-                    background: "var(--bg-elevated)",
-                    border: "1px solid var(--border-hair)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>{inc.title}</div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>{inc.detail}</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                    {inc.status === "open" && (
-                      <Button
-                        size="sm"
-                        disabled={incBusyId === inc.id}
-                        onClick={() => void handleIncidentAction(inc, "ack")}
-                      >
-                        Ack
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={incBusyId === inc.id}
-                      onClick={() => void handleIncidentAction(inc, "resolve")}
-                    >
-                      <Check size={11} /> Resolve
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </SurfaceCard>
-
-        <SurfaceCard style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <span style={{ fontSize: 13.5, fontWeight: 600 }}>
-              14-Day Task Success &amp; Health Trend
-            </span>
-            <Button size="sm" onClick={() => void handleExportCsv()}>
-              <Download size={12} /> Export CSV
+        <SurfaceCard style={{ overflow: "hidden", display: "flex", flexDirection: "column" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              padding: "14px 16px",
+              borderBottom: "1px solid var(--border-hair)",
+            }}
+          >
+            <span style={{ fontSize: 13 }}>Task outcomes by day</span>
+            <Button size="sm" variant="ghost" onClick={() => void handleExportCsv()}>
+              <Download size={12} aria-hidden="true" /> Export CSV
             </Button>
           </div>
-          <Sparkline
-            values={(trends?.trends ?? [])
-              .map((p) => (p.success_rate !== null ? p.success_rate * 100 : Number.NaN))
-              .filter((v) => Number.isFinite(v))}
-            stroke="#6366F1"
-            emptyLabel="Requires ≥2 days with finished tasks to plot success trend"
-          />
-          <div className="mono" style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 11.5, color: "var(--text-muted)" }}>
-            <span>Tasks (14d): {trends?.summary.window_total_tasks ?? 0}</span>
-            <span>Completed: {trends?.summary.window_completed_tasks ?? 0}</span>
-            <span>Failed: {trends?.summary.window_failed_tasks ?? 0}</span>
+          {/* A second chart of the same size would compete with the lead.
+              A short table is the different-in-kind companion it needs. */}
+          <div className="table-wrap" style={{ maxHeight: 320, overflowY: "auto" }}>
+            <table className="saas-table">
+              <caption className="sr-only">Task outcomes for the last 14 days</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Day</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Tasks</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Failed</th>
+                  <th scope="col" style={{ textAlign: "right" }}>Success</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(trends?.trends ?? [])
+                  .slice()
+                  .reverse()
+                  .map((p) => (
+                    <tr key={p.date}>
+                      <td className="mono">{fmtDate(Date.parse(`${p.date}T00:00:00Z`))}</td>
+                      <td className="mono tnum" style={{ textAlign: "right" }}>
+                        {p.total_tasks}
+                      </td>
+                      <td
+                        className="mono tnum"
+                        style={{
+                          textAlign: "right",
+                          color: p.failed_tasks > 0 ? "var(--err)" : "var(--text-muted)",
+                        }}
+                      >
+                        {p.failed_tasks}
+                      </td>
+                      <td className="mono tnum" style={{ textAlign: "right" }}>
+                        {p.success_rate === null ? "—" : `${Math.round(p.success_rate * 100)}%`}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
           </div>
-        </SurfaceCard>
-      </div>
+          <div
+            className="mono"
+            style={{
+              padding: "10px 16px",
+              borderTop: "1px solid var(--border-hair)",
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 14,
+              fontSize: 11,
+              color: "var(--text-muted)",
+            }}
+          >
+            <span>14d tasks {trends?.summary.window_total_tasks ?? 0}</span>
+            <span>completed {trends?.summary.window_completed_tasks ?? 0}</span>
+            <span>failed {trends?.summary.window_failed_tasks ?? 0}</span>
+            {typeof avgCpu === "number" && <span>cpu {avgCpu.toFixed(1)}%</span>}
+            {typeof avgMem === "number" && <span>mem {avgMem.toFixed(1)}%</span>}
+          </div>
+        </SurfaceCard>      </div>
     </div>
   );
 }
