@@ -6,14 +6,14 @@ export interface PolicyFieldDef {
   key: keyof PolicyState;
   label: string;
   help: string;
-  kind: "toggle" | "number" | "tags" | "text";
+  kind: "toggle" | "tier" | "number" | "tags" | "text";
 }
 
 export const POLICY_FIELDS: PolicyFieldDef[] = [
   {
     key: "allow_tier3",
     label: "Allow tier 3 tools",
-    help: "Shell, desktop control and package install. Off unless a deployment opts in.",
+    help: "System-level actions: shell, desktop control and package install. Off by default in production — the individual toggles below still apply.",
     kind: "toggle",
   },
   {
@@ -37,7 +37,7 @@ export const POLICY_FIELDS: PolicyFieldDef[] = [
   {
     key: "allow_package_install",
     label: "Allow package install",
-    help: "System package managers on the device.",
+    help: "System package managers on the device (apt, winget, brew). Requires tier 3 to also be on.",
     kind: "toggle",
   },
   {
@@ -49,8 +49,8 @@ export const POLICY_FIELDS: PolicyFieldDef[] = [
   {
     key: "max_tier_unattended",
     label: "Max tier unattended",
-    help: "Highest tool tier that runs without a human approval.",
-    kind: "number",
+    help: "Highest tool tier that runs without a human approval. Tier 3 and 4 always queue for review regardless of this.",
+    kind: "tier",
   },
   {
     key: "allowed_apps",
@@ -61,7 +61,7 @@ export const POLICY_FIELDS: PolicyFieldDef[] = [
   {
     key: "allowed_services",
     label: "Allowed services",
-    help: "Service names the agent may start or stop.",
+    help: "Service names the agent may start or stop. Empty blocks every service — add a name to allow one.",
     kind: "tags",
   },
   {
@@ -84,7 +84,9 @@ export function PolicyForm({
   saving = false,
   dirty = false,
   onReset,
+  submitLabel = "Save policy",
   extra,
+  actions,
 }: {
   value: PolicyState;
   onChange: (next: PolicyState) => void;
@@ -92,7 +94,11 @@ export function PolicyForm({
   saving?: boolean;
   dirty?: boolean;
   onReset?: () => void;
+  submitLabel?: string;
   extra?: React.ReactNode;
+  /** Replaces the default action row. Use when the caller has its own
+   *  workflow — e.g. a review-before-publish gate. */
+  actions?: React.ReactNode;
 }) {
   const [tagDraft, setTagDraft] = useState<Record<string, string>>({});
 
@@ -128,13 +134,26 @@ export function PolicyForm({
                 <p className="policy-help">{f.help}</p>
               </div>
               <div className="policy-row-control">
-                {f.kind === "number" ? (
+                {f.kind === "tier" ? (
+                  <select
+                    id={`policy-${String(f.key)}`}
+                    className="field mono"
+                    style={{ width: 150 }}
+                    value={typeof raw === "number" ? raw : 2}
+                    onChange={(e) => setField(f.key, Number(e.target.value))}
+                  >
+                    <option value={1}>Tier 1 (read)</option>
+                    <option value={2}>Tier 2 (write)</option>
+                    <option value={3}>Tier 3 (system)</option>
+                    <option value={4}>Tier 4 (admin)</option>
+                  </select>
+                ) : f.kind === "number" ? (
                   <input
                     id={`policy-${String(f.key)}`}
                     type="number"
                     className="field mono"
                     min={0}
-                    max={3}
+                    max={99}
                     step={1}
                     style={{ width: 96 }}
                     value={typeof raw === "number" ? raw : 0}
@@ -195,13 +214,17 @@ export function PolicyForm({
       </div>
 
       <div className="policy-actions">
-        <Button variant="primary" onClick={onSave} disabled={saving || !dirty}>
-          {saving ? "Saving" : "Save policy"}
-        </Button>
-        {onReset && (
-          <Button variant="ghost" onClick={onReset} disabled={!dirty}>
-            Discard
-          </Button>
+        {actions ?? (
+          <>
+            <Button variant="primary" onClick={onSave} disabled={saving || !dirty}>
+              {saving ? "Saving" : submitLabel}
+            </Button>
+            {onReset && (
+              <Button variant="ghost" onClick={onReset} disabled={!dirty}>
+                Discard
+              </Button>
+            )}
+          </>
         )}
         <span className="policy-dirty mono" aria-live="polite">
           {dirty ? "Unsaved changes" : "No changes"}

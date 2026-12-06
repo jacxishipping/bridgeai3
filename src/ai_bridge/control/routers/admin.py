@@ -117,7 +117,9 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
         actor = require_role("admin", x_admin_token, x_session_token)
         row = conn.execute("SELECT MAX(version) AS v FROM policies").fetchone()
         version = (row["v"] or 0) + 1
-        policy = body.model_dump()
+        # exclude_none: a partial update stores only what it sent rather
+        # than flipping every unsent optional toggle to its default.
+        policy = body.model_dump(exclude_none=True)
         conn.execute("INSERT INTO policies (version, policy_json, created_by, created_at, note) VALUES (?,?,?,?,?)", (version, json.dumps(policy), actor, dbmod.now(), body.note))
         conn.commit()
         audit(actor, "", "create_policy", {"version": version}, "allowed")
@@ -231,7 +233,7 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
         row = conn.execute("SELECT * FROM policies WHERE version=?", (version,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Policy version not found.")
-        policy = body.model_dump()
+        policy = body.model_dump(exclude_none=True)
         conn.execute(
             "UPDATE policies SET policy_json=?, note=? WHERE version=?",
             (json.dumps(policy), body.note, version),

@@ -9,10 +9,9 @@ import {
   StateBanner,
   StatusBadge,
   SurfaceCard,
-  TagInput,
   TimelineFeed,
-  Toggle,
 } from "../components/ui";
+import { PolicyForm } from "../components/PolicyForm";
 
 const DEFAULT_POLICY: PolicyState = {
   allow_writes: true,
@@ -30,10 +29,12 @@ const POLICY_DIFF_FIELDS: Array<{ key: keyof PolicyState; label: string; riskOnE
   { key: "allow_writes", label: "Tier 2 File Writes", riskOnEnable: true },
   { key: "allow_tier3", label: "Tier 3 System Actions", riskOnEnable: true },
   { key: "allow_shell", label: "Shell Execution (run_shell)", riskOnEnable: true },
+  { key: "allow_package_install", label: "Package Install", riskOnEnable: true },
   { key: "desktop_enabled", label: "Interactive Desktop Automation", riskOnEnable: true },
   { key: "allow_file_deletion", label: "Tier 4 File Deletion", riskOnEnable: true },
   { key: "max_tier_unattended", label: "Max Unattended Tier", riskOnEnable: true },
   { key: "allowed_apps", label: "Allowed Desktop Apps" },
+  { key: "allowed_services", label: "Allowed Services" },
 ];
 
 const PREPUBLISH_SIM_TOOLS = [
@@ -349,98 +350,74 @@ export function SecurityView({
             </span>
           </div>
 
-          <Toggle
-            checked={policy.allow_writes}
-            onChange={(v) => setPolicy((p) => ({ ...p, allow_writes: v }))}
-            label="Allow Tier 2 File Writes"
-          />
-          <Toggle
-            checked={policy.allow_tier3}
-            onChange={(v) => setPolicy((p) => ({ ...p, allow_tier3: v }))}
-            label="Allow Tier 3 System Actions"
-          />
-          <Toggle
-            checked={Boolean(policy.allow_shell)}
-            onChange={(v) => setPolicy((p) => ({ ...p, allow_shell: v }))}
-            label="Allow Shell Execution (run_shell)"
-          />
-          <Toggle
-            checked={Boolean(policy.desktop_enabled)}
-            onChange={(v) => setPolicy((p) => ({ ...p, desktop_enabled: v }))}
-            label="Enable Interactive Desktop Automation"
-          />
-          <Toggle
-            checked={Boolean(policy.allow_file_deletion)}
-            onChange={(v) => setPolicy((p) => ({ ...p, allow_file_deletion: v }))}
-            label="Allow File Deletion (Tier 4)"
-          />
-
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-            <span style={{ fontSize: 12 }}>Max Unattended Tier</span>
-            <select
-              className="field mono"
-              style={{ width: 130 }}
-              value={policy.max_tier_unattended}
-              onChange={(e) => setPolicy((p) => ({ ...p, max_tier_unattended: Number(e.target.value) }))}
-            >
-              <option value={1}>Tier 1 (Read)</option>
-              <option value={2}>Tier 2 (Write)</option>
-              <option value={3}>Tier 3 (System)</option>
-              <option value={4}>Tier 4 (Admin)</option>
-            </select>
-          </div>
-
-          <div>
-            <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
-              Allowed Desktop Applications:
-            </div>
-            <TagInput
-              tags={policy.allowed_apps ?? []}
-              onChange={(apps) => setPolicy((p) => ({ ...p, allowed_apps: apps }))}
-              placeholder="Add app binary + Enter"
-            />
-          </div>
-
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 6 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              <Button
-                size="sm"
-                onClick={async () => {
-                  try {
-                    const bundle = await api.exportPolicyBundle();
-                    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `policy-bundle-v${bundle.source_version}.json`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                    onToast(`Exported signed policy bundle (v${bundle.source_version})`);
-                  } catch (err) {
-                    onToast(err instanceof Error ? err.message : "Export failed");
-                  }
+          {/* Named controls with per-field help. Editing is a draft: nothing
+              is live until the review gate publishes a new version. */}
+          <PolicyForm
+            value={policy}
+            onChange={setPolicy}
+            onSave={() => void openPublishReview()}
+            saving={saving}
+            dirty={policyDiffs.length > 0}
+            onReset={() => setPolicy(livePolicy)}
+            actions={
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  flex: 1,
                 }}
               >
-                <Download size={12} /> Export Signed
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setImportPreview(null);
-                  setImportOpen(true);
-                }}
-              >
-                <Upload size={12} /> Import Signed
-              </Button>
-            </div>
-            <Button
-              variant="primary"
-              disabled={saving}
-              onClick={() => void openPublishReview()}
-            >
-              <ShieldAlert size={13} /> Review Diff &amp; Publish ({policyDiffs.length})
-            </Button>
-          </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        const bundle = await api.exportPolicyBundle();
+                        const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+                          type: "application/json",
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `policy-bundle-v${bundle.source_version}.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        onToast(`Exported signed policy bundle (v${bundle.source_version})`);
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : "Export failed");
+                      }
+                    }}
+                  >
+                    <Download size={12} /> Export signed
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setImportPreview(null);
+                      setImportOpen(true);
+                    }}
+                  >
+                    <Upload size={12} /> Import signed
+                  </Button>
+                  {policyDiffs.length > 0 && (
+                    <Button size="sm" variant="ghost" onClick={() => setPolicy(livePolicy)}>
+                      Discard
+                    </Button>
+                  )}
+                </div>
+                <Button
+                  variant="primary"
+                  disabled={saving || policyDiffs.length === 0}
+                  onClick={() => void openPublishReview()}
+                >
+                  <ShieldAlert size={13} /> Review and publish ({policyDiffs.length})
+                </Button>
+              </div>
+            }
+          />
         </SurfaceCard>
 
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
