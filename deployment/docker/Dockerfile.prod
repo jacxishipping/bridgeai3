@@ -40,7 +40,10 @@ COPY migrations/ ./migrations/
 # P-07 (Wave 7): the prod-only deps (gunicorn, psycopg[binary],
 # prometheus-client) live pinned in pyproject.toml [prod] — they used
 # to be installed here unpinned, outside pyproject.toml.
-RUN pip install --no-cache-dir -e .[prod]
+# [live-vision] supplies av + Pillow: the server-side H.264 decoder that
+# Gemini live screen analysis needs. Without it live_vision.start() raises
+# at import time and "always watch" silently degrades to nothing.
+RUN pip install --no-cache-dir -e ".[prod,live-vision]"
 
 # Copy built dashboard assets from Stage 1
 COPY --from=frontend-builder /build/dist /app/apps/dashboard/dist

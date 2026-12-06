@@ -130,9 +130,9 @@ Total documented variables: **154**
 
 | Variable | Observed default(s) | Referenced in |
 |---|---|---|
-| `AI_BRIDGE_REDIS_URL` | — | `src/ai_bridge/control/agent_channel.py`, `src/ai_bridge/control/app.py`, `src/ai_bridge/control/durable_ratelimit.py` |
+| `AI_BRIDGE_REDIS_URL` | — | `src/ai_bridge/control/agent_channel.py`, `src/ai_bridge/control/app.py`, `src/ai_bridge/control/durable_ratelimit.py` (+1 more) |
 | `AI_BRIDGE_WORKERS` | `''`, `'1'` | `src/ai_bridge/control/csrf.py`, `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/server.py` |
-| `REDIS_URL` | — | `src/ai_bridge/control/agent_channel.py`, `src/ai_bridge/control/app.py`, `src/ai_bridge/control/durable_ratelimit.py` |
+| `REDIS_URL` | — | `src/ai_bridge/control/agent_channel.py`, `src/ai_bridge/control/app.py`, `src/ai_bridge/control/durable_ratelimit.py` (+1 more) |
 
 ## Observability, metrics & alerts
 
