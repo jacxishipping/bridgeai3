@@ -118,6 +118,29 @@ class GeminiLiveObserver:
         except asyncio.QueueFull:
             pass
 
+    def _seed_decoder(self) -> None:
+        """Prime a fresh decoder with the session's cached IDR keyframe.
+
+        An observer that joins mid-stream receives delta frames first, and
+        avcodec rejects those with "Invalid data found when processing input"
+        until the next keyframe arrives - up to a full GOP of failed decodes
+        and a session that reports H.264 decode failed while otherwise fine.
+        The relay already caches the last IDR in Redis, so feed that first.
+        """
+        try:
+            from ..control.agent_channel import get_cached_nsl1_keyframe
+
+            blob = get_cached_nsl1_keyframe(self.session_id)
+            if not blob:
+                return
+            from ..screen_relay import decode_nsl1_video_payload
+
+            _w, _h, _ts, annexb = decode_nsl1_video_payload(blob)
+            for packet in self._decoder.parse(annexb):
+                self._decoder.decode(packet)
+        except Exception:
+            logger.debug("live_vision: decoder seed failed", exc_info=True)
+
     def publish_h264(self, payload: bytes) -> None:
         """Decode incoming H.264 and enqueue at most one JPEG frame per second."""
         if self._stop.is_set():
@@ -131,6 +154,7 @@ class GeminiLiveObserver:
 
             if self._decoder is None:
                 self._decoder = av.CodecContext.create("h264", "r")
+                self._seed_decoder()
             jpeg: bytes | None = None
             should_sample = time.monotonic() - self._last_frame_sent >= 1.0
             packets = list(self._decoder.parse(annexb)) or [av.Packet(annexb)]
@@ -144,6 +168,12 @@ class GeminiLiveObserver:
             if jpeg and self._loop and self._queue:
                 self._last_frame_sent = time.monotonic()
                 self._frames_enqueued += 1
+                # A frame decoded cleanly, so any earlier decode error is no
+                # longer the current state of this session. Without this the
+                # HTTP status keeps reporting a transient delta-frame failure
+                # as if the observer were still broken.
+                if self.last_error.startswith("H.264 decode failed"):
+                    self.last_error = ""
                 self._loop.call_soon_threadsafe(self._offer_frame, jpeg)
                 self.last_frame_at = time.time()
                 self.updated_at = self.last_frame_at

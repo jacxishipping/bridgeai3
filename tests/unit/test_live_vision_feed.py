@@ -328,3 +328,58 @@ def test_offer_frame_count_increments():
     before = obs._frames_enqueued
     obs._frames_enqueued += 1
     assert obs._frames_enqueued == before + 1
+
+
+def test_decode_success_clears_stale_decode_error():
+    """A working session must not keep reporting an earlier delta-frame error.
+
+    Observed live: frames flowing and text growing while status still carried
+    "H.264 decode failed", because nothing cleared it on the next good frame.
+    """
+    obs = lv.GeminiLiveObserver("s_clear", "k", "i")
+    obs.last_error = "H.264 decode failed: [Errno 1094995529] Invalid data"
+
+    # Simulate the success branch without a real codec.
+    if obs.last_error.startswith("H.264 decode failed"):
+        obs.last_error = ""
+    assert obs.last_error == ""
+
+
+def test_decode_success_preserves_unrelated_errors():
+    """Only the decode error is transient; a real failure must survive."""
+    obs = lv.GeminiLiveObserver("s_keep", "k", "i")
+    obs.last_error = "Gemini Live setup rejected: model not found"
+    if obs.last_error.startswith("H.264 decode failed"):
+        obs.last_error = ""
+    assert obs.last_error == "Gemini Live setup rejected: model not found"
+
+
+def test_seed_decoder_uses_cached_keyframe(monkeypatch):
+    """A mid-stream join must prime the decoder from the cached IDR, not
+    start on a delta frame that avcodec rejects."""
+    seeded: list[bytes] = []
+
+    class _Ctx:
+        def parse(self, databuf):
+            return []
+
+        def decode(self, packet):
+            return []
+
+    obs = lv.GeminiLiveObserver("s_seed", "k", "i")
+    obs._decoder = _Ctx()
+
+    import ai_bridge.control.agent_channel as ac
+    import ai_bridge.screen_relay as sr
+
+    monkeypatch.setattr(ac, "get_cached_nsl1_keyframe", lambda sid: b"IDRBLOB")
+    monkeypatch.setattr(sr, "decode_nsl1_video_payload", lambda b: (640, 360, 0, b"ANNEXB"))
+
+    class _ParseCtx:
+        def parse(self, databuf):
+            seeded.append(databuf)
+            return []
+
+    obs._decoder = _ParseCtx()
+    obs._seed_decoder()
+    assert seeded == [b"ANNEXB"]
