@@ -1060,7 +1060,7 @@ def attach_v1_routes(
                 detail={
                     "code": "gemini_key_missing",
                     "message": "Live screen analysis needs a Gemini API key. Add one in AI providers.",
-                    "remediation": "POST /api/settings/ai-providers or set AI_BRIDGE_GEMINI_API_KEY.",
+                    "remediation": "POST /api/settings/ai with provider=gemini, or set AI_BRIDGE_GEMINI_API_KEY.",
                 },
             )
         from . import live_vision
