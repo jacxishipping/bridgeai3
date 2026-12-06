@@ -191,9 +191,24 @@ services:
     image: coturn/coturn:4.6.2-alpine
     container_name: aibridge-coturn
     restart: always
+    # TURN relay ports. coturn's --min-port/--max-port range below is where
+    # the actual media relay happens: a TURN allocation picks one port in
+    # that range and announces it to the peer as the "typ relay" candidate.
+    # Only 3478 was published, so the allocation control channel answered but
+    # the chosen relay port was unreachable from outside the container. The
+    # agent gathered host and srflx candidates and never a relay candidate, so
+    # WebRTC stalled at "offered" forever. Publish the whole range.
     ports:
       - "3478:3478/tcp"
       - "3478:3478/udp"
+      - "49152-49200:49152-49200/udp"
+    # coturn must advertise the host's public address as the relay address,
+    # not its container/bridge address (172.x) — no peer can reach a 172.x,
+    # so the agent gathers host+srflx candidates but never a "typ relay"
+    # one, and the session stalls at "offered" with no video. EC2 hosts sit
+    # behind 1:1 NAT, so --external-ip is mandatory there.
+    # AI_BRIDGE_PUBLIC_IP is written by deployment/linux/deploy-production.sh
+    # (which queries the instance metadata service).
     command:
       - turnserver
       - -n
@@ -208,6 +223,7 @@ services:
       - --min-port=49152
       - --max-port=49200
       - --fingerprint
+      - --external-ip=${AI_BRIDGE_PUBLIC_IP:?Set AI_BRIDGE_PUBLIC_IP in .env.production to this host's public IP}
     networks:
       - aibridge-network
 

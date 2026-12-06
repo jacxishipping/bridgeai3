@@ -1051,7 +1051,18 @@ def attach_v1_routes(
         row = conn.execute("SELECT value FROM settings WHERE key='ai_gemini_key'").fetchone()
         api_key = (str(row["value"]) if row and row["value"] else "") or os.environ.get("AI_BRIDGE_GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")
         if not api_key:
-            raise HTTPException(status_code=409, detail="Connect a Gemini API key in AI providers before starting live screen analysis.")
+            # 428 Precondition Required: this is a missing-capability state the
+            # operator must resolve, not a bad request from the caller. The old
+            # 409 told a viewer to "Connect a Gemini API key" with no machine
+            # signal, so the dashboard rendered it as a generic failure.
+            raise HTTPException(
+                status_code=428,
+                detail={
+                    "code": "gemini_key_missing",
+                    "message": "Live screen analysis needs a Gemini API key. Add one in AI providers.",
+                    "remediation": "POST /api/settings/ai-providers or set AI_BRIDGE_GEMINI_API_KEY.",
+                },
+            )
         from . import live_vision
 
         try:
