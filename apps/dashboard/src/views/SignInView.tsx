@@ -102,25 +102,18 @@ export function SignInView({
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 8,
-              background: "var(--accent)",
-              color: "#fff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontWeight: 600,
-              fontSize: 12,
-            }}
-          >
-            AI
+          <div className="sidebar-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+              <path d="M2 11h12" />
+              <path d="M4 11V7" />
+              <path d="M8 11V5" />
+              <path d="M12 11V7" />
+              <path d="M2 7c2-3 4-3 6 0 2 3 4 3 6 0" />
+            </svg>
           </div>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>AI Bridge</div>
-            <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+            <div style={{ fontSize: 13, fontWeight: 500 }}>AI Bridge</div>
+            <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
               Control Plane Console
             </div>
           </div>
@@ -143,11 +136,11 @@ export function SignInView({
         <SurfaceCard className="modal-card" style={{ width: "100%", maxWidth: 440, padding: 26 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
             <ShieldCheck size={18} style={{ color: "var(--accent)" }} />
-            <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" }}>
+            <h1 style={{ margin: 0, fontSize: 18, fontWeight: 500, letterSpacing: 0 }}>
               Sign in to Control Plane
             </h1>
           </div>
-          <p style={{ margin: "0 0 18px", fontSize: 12.5, color: "var(--text-secondary)" }}>
+          <p style={{ margin: "0 0 18px", fontSize: 13, color: "var(--text-secondary)" }}>
             Authenticate to manage enrolled nodes, dispatch tasks, inspect live desktop sessions, and enforce security policy.
           </p>
 
@@ -189,7 +182,7 @@ export function SignInView({
                     border: 0,
                     padding: 0,
                     color: "var(--accent)",
-                    fontSize: 11.5,
+                    fontSize: 12,
                     cursor: "pointer",
                     display: "inline-flex",
                     alignItems: "center",
@@ -202,7 +195,7 @@ export function SignInView({
               <input
                 type="text"
                 className="field mono"
-                placeholder="Same origin (leave empty) or https://..."
+                placeholder="Same origin (leave empty) or https://"
                 value={controlUrl}
                 onChange={(e) => setControlUrl(e.target.value)}
               />
@@ -264,7 +257,7 @@ export function SignInView({
                   fontSize: 12,
                   background: "rgba(239,68,68,0.12)",
                   border: "1px solid rgba(239,68,68,0.28)",
-                  color: "var(--rose)",
+                  color: "var(--err)",
                 }}
               >
                 {error}

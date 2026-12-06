@@ -389,7 +389,7 @@ export function FleetView({
   const origin = typeof window !== "undefined" ? window.location.origin : "https://your-plane";
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div
         style={{
           display: "flex",
@@ -400,10 +400,10 @@ export function FleetView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
-            Fleet &amp; Device 360
+          <h1 className="page-title">
+            Fleet & Devices
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Enroll endpoints, inspect live host CPU/RAM/processes, manage group tags, and override guardrails.
           </p>
         </div>
@@ -443,8 +443,8 @@ export function FleetView({
               padding: "2px 6px",
               borderRadius: 6,
               border: "1px solid var(--border-hair)",
-              background: "var(--bg-elevated)",
-              fontSize: 11.5,
+              background: "var(--bg-raised)",
+              fontSize: 12,
             }}
           >
             <button
@@ -474,7 +474,7 @@ export function FleetView({
         ))}
         {availableGroups.length > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 4, marginInlineStart: "auto" }}>
-            <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Group:</span>
+            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Group:</span>
             <Chip
               active={groupFilter === "all"}
               onClick={() => {
@@ -513,7 +513,7 @@ export function FleetView({
             borderColor: "var(--accent)",
           }}
         >
-          <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
+          <span className="mono" style={{ fontSize: 12, fontWeight: 500 }}>
             {selectedIds.size} node{selectedIds.size === 1 ? "" : "s"} selected
           </span>
           <div style={{ display: "flex", gap: 8 }}>
@@ -547,7 +547,7 @@ export function FleetView({
               type="text"
               className="field"
               style={{ width: 240 }}
-              placeholder="Search node name, host, group, ID..."
+              placeholder="Search node name, host, group, ID"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -584,7 +584,7 @@ export function FleetView({
             </div>
           </div>
 
-          <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+          <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
             {selectedIds.size} selected · {filtered.length} of {totalCount} matching
           </span>
         </div>
@@ -755,7 +755,7 @@ export function FleetView({
           />
           <div
             className="terminal"
-            style={{ maxHeight: 160, overflowY: "auto", fontSize: 11.5 }}
+            style={{ maxHeight: 160, overflowY: "auto", fontSize: 12 }}
           >
             {selectedDevicesList.map((d) => (
               <div key={d.id}>
@@ -793,8 +793,8 @@ export function FleetView({
           <div
             style={{
               height: 4,
-              borderRadius: 999,
-              background: "var(--bg-elevated)",
+              borderRadius: 6,
+              background: "var(--bg-raised)",
               overflow: "hidden",
             }}
           >
@@ -803,7 +803,7 @@ export function FleetView({
                 height: "100%",
                 width: `${(wizStep / 3) * 100}%`,
                 background: "var(--accent)",
-                transition: "width 0.25s var(--ease-out)",
+                transition: "width 0.25s var(--ease)",
               }}
             />
           </div>
@@ -830,7 +830,7 @@ export function FleetView({
                   alignItems: "center",
                   gap: 8,
                   opacity: wizStep === n ? 1 : 0.45,
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 <span
@@ -842,7 +842,7 @@ export function FleetView({
                     alignItems: "center",
                     justifyContent: "center",
                     fontSize: 11,
-                    background: wizStep === n ? "var(--accent)" : "var(--bg-elevated)",
+                    background: wizStep === n ? "var(--accent)" : "var(--bg-raised)",
                     color: wizStep === n ? "#fff" : "var(--text-primary)",
                   }}
                 >
@@ -894,9 +894,9 @@ export function FleetView({
           {wizStep === 3 && (
             <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {!enrollResult ? (
-                <div style={{ fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.55 }}>
+                <div style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.55 }}>
                   Ready to mint a one-time device token for{" "}
-                  <span className="mono" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                  <span className="mono" style={{ color: "var(--text-primary)", fontWeight: 500 }}>
                     {devName}
                   </span>{" "}
                   ({devOs}). The token is shown once upon creation.
@@ -905,14 +905,14 @@ export function FleetView({
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <StatusBadge status="ok" label={`Device ${enrollResult.device_id} Enrolled`} />
                   <div className="terminal">
-                    <div style={{ color: "#94a3b8", marginBottom: 4 }}>One-Time Device Token:</div>
-                    <div style={{ wordBreak: "break-all", color: "#34d399" }}>
+                    <div style={{ color: "var(--text-muted)", marginBottom: 4 }}>One-Time Device Token:</div>
+                    <div style={{ wordBreak: "break-all", color: "var(--ok)" }}>
                       {enrollResult.device_token}
                     </div>
-                    <div style={{ color: "#94a3b8", marginTop: 10, marginBottom: 4 }}>
+                    <div style={{ color: "var(--text-muted)", marginTop: 10, marginBottom: 4 }}>
                       Quick Install Command ({devOs.toLowerCase().includes("win") ? "PowerShell" : "Bash"}):
                     </div>
-                    <div style={{ wordBreak: "break-all", color: "#e2e8f0" }}>
+                    <div style={{ wordBreak: "break-all", color: "var(--text-primary)" }}>
                       {devOs.toLowerCase().includes("win")
                         ? `$env:AI_BRIDGE_TOKEN="${enrollResult.device_token}"; irm ${origin}/install.ps1 | iex`
                         : `curl -fsSL ${origin}/install.sh | sudo bash -s -- --token ${enrollResult.device_token} --url ${origin}`}
@@ -965,10 +965,10 @@ export function FleetView({
         </div>
       </Modal>
 
-      {/* Slide-Over Device 360 Inspector Drawer */}
+      {/* Slide-over device inspector */}
       <SlideOverDrawer
         open={Boolean(selectedDevice)}
-        title={selectedDevice ? `Device 360 · ${selectedDevice.name}` : "Node Inspector"}
+        title={selectedDevice ? `Device · ${selectedDevice.name}` : "Node inspector"}
         subtitle={selectedDevice ? `${selectedDevice.id} · ${selectedDevice.os || "Unknown OS"}` : undefined}
         onClose={() => onSelectDevice(null)}
         footer={
@@ -994,7 +994,7 @@ export function FleetView({
               value={drawerTab}
               onChange={setDrawerTab}
               tabs={[
-                { id: "overview", label: "360 Telemetry" },
+                { id: "overview", label: "Telemetry" },
                 { id: "processes", label: "System" },
                 { id: "policy", label: "Policy" },
                 { id: "tags", label: "Group & Tags" },
@@ -1032,7 +1032,7 @@ export function FleetView({
                 {deviceIntel && (
                   <SurfaceCard style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>Unified Device Intelligence</span>
+                      <span style={{ fontSize: 13, fontWeight: 500 }}>Unified Device Intelligence</span>
                       <StatusBadge
                         status={
                           deviceIntel.health_score >= 80
@@ -1051,7 +1051,7 @@ export function FleetView({
                     </div>
                     {deviceIntel.suggested_actions.length > 0 && (
                       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Suggested Actions</span>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Suggested Actions</span>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                           {deviceIntel.suggested_actions.slice(0, 3).map((action) => (
                             <Button
@@ -1123,7 +1123,7 @@ export function FleetView({
             {drawerTab === "policy" && (
               <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Inheritance &amp; Override Breakdown</span>
+                  <span style={{ fontSize: 13, fontWeight: 500 }}>Inheritance &amp; Override Breakdown</span>
                   <StatusBadge
                     status={selectedDevice.has_custom_policy ? "warn" : "ok"}
                     label={selectedDevice.has_custom_policy ? "Custom Device Override" : "Inherits Global Policy"}
@@ -1131,7 +1131,7 @@ export function FleetView({
                 </div>
 
                 <SurfaceCard style={{ overflow: "hidden" }}>
-                  <table className="saas-table" style={{ fontSize: 11.5 }}>
+                  <table className="saas-table" style={{ fontSize: 12 }}>
                     <thead>
                       <tr>
                         <th>Rule</th>
@@ -1181,10 +1181,10 @@ export function FleetView({
                           <tr key={key}>
                             <td>{label}</td>
                             <td className="mono">{globalVal ? "ON" : "OFF"}</td>
-                            <td className="mono" style={{ color: hasOverride ? "var(--amber)" : "var(--text-muted)" }}>
+                            <td className="mono" style={{ color: hasOverride ? "var(--warn)" : "var(--text-muted)" }}>
                               {hasOverride ? (overrideVal ? "ON" : "OFF") : "inherit"}
                             </td>
-                            <td className="mono" style={{ fontWeight: 600 }}>
+                            <td className="mono" style={{ fontWeight: 500 }}>
                               {effectiveVal ? "ALLOW" : "DENY"}
                             </td>
                           </tr>
@@ -1200,7 +1200,7 @@ export function FleetView({
                               selectedDevice.has_custom_policy &&
                               selectedDevice.policy?.max_tier_unattended !== undefined &&
                               selectedDevice.policy?.max_tier_unattended !== null
-                                ? "var(--amber)"
+                                ? "var(--warn)"
                                 : "var(--text-muted)",
                           }}
                         >
@@ -1210,7 +1210,7 @@ export function FleetView({
                             ? `Tier ${String(selectedDevice.policy.max_tier_unattended)}`
                             : "inherit"}
                         </td>
-                        <td className="mono" style={{ fontWeight: 600 }}>
+                        <td className="mono" style={{ fontWeight: 500 }}>
                           Tier{" "}
                           {String(
                             (overview?.device?.effective_policy ?? selectedDevice.effective_policy)

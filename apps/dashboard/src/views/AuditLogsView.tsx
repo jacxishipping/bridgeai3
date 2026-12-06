@@ -3,6 +3,7 @@ import { Download, GitCommitHorizontal, Search, ShieldCheck, Terminal } from "lu
 import type { ApiClient } from "../api";
 import type { AuditRecord, AuditVerifyResult, TraceTimeline } from "../types";
 import { Button, Chip, StatusBadge, SurfaceCard, UnderlineTabs } from "../components/ui";
+import { CopyableText } from "../components/CopyButton";
 
 interface UnifiedTimelineEntry {
   key: string;
@@ -173,7 +174,7 @@ export function AuditLogsView({
   }
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div
         style={{
           display: "flex",
@@ -184,10 +185,10 @@ export function AuditLogsView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Audit Trail, Trace Viewer &amp; Logs
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Cryptographically hash-chained audit ledger, end-to-end correlation traces, and service log tails.
           </p>
         </div>
@@ -237,7 +238,7 @@ export function AuditLogsView({
               type="text"
               className="field"
               style={{ maxWidth: 340 }}
-              placeholder="Filter actor, tool, device, decision, trace..."
+              placeholder="Filter actor, tool, device, decision, trace"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -301,7 +302,13 @@ export function AuditLogsView({
                       )}
                     </td>
                     <td className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      {a.entry_hash ? a.entry_hash.slice(0, 18) + "…" : "—"}
+                      {a.entry_hash ? (
+                        <CopyableText value={a.entry_hash} className="mono" >
+                          {a.entry_hash.slice(0, 18)}…
+                        </CopyableText>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -311,7 +318,7 @@ export function AuditLogsView({
         </SurfaceCard>
       ) : tab === "trace" ? (
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, fontWeight: 600 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
             <GitCommitHorizontal size={15} style={{ color: "var(--accent)" }} />
             End-to-End Correlation Trace Lookup
           </div>
@@ -339,7 +346,7 @@ export function AuditLogsView({
 
           {recentTraceIds.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-              <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Recent traces:</span>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Recent traces:</span>
               {recentTraceIds.map((tid) => (
                 <Chip
                   key={tid}
@@ -356,7 +363,7 @@ export function AuditLogsView({
           )}
 
           {traceError && (
-            <div style={{ fontSize: 12.5, color: "var(--red)" }}>{traceError}</div>
+            <div style={{ fontSize: 13, color: "var(--err)" }}>{traceError}</div>
           )}
 
           {traceData && (
@@ -369,7 +376,7 @@ export function AuditLogsView({
               </div>
 
               {unifiedTimeline.length === 0 ? (
-                <div style={{ fontSize: 12.5, color: "var(--text-muted)", padding: "12px 0" }}>
+                <div style={{ fontSize: 13, color: "var(--text-muted)", padding: "12px 0" }}>
                   No correlated records found for <span className="mono">{traceData.trace_id}</span>.
                 </div>
               ) : (
@@ -380,7 +387,7 @@ export function AuditLogsView({
                       style={{
                         padding: 12,
                         borderRadius: 8,
-                        background: "var(--bg-elevated)",
+                        background: "var(--bg-raised)",
                         border: "1px solid var(--border-hair)",
                         display: "flex",
                         flexDirection: "column",
@@ -392,8 +399,8 @@ export function AuditLogsView({
                           <span
                             className="mono"
                             style={{
-                              fontSize: 10.5,
-                              fontWeight: 700,
+                              fontSize: 11,
+                              fontWeight: 500,
                               padding: "2px 6px",
                               borderRadius: 4,
                               background: "rgba(99,102,241,0.14)",
@@ -402,14 +409,14 @@ export function AuditLogsView({
                           >
                             {entry.category}
                           </span>
-                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>{entry.title}</span>
+                          <span style={{ fontSize: 13, fontWeight: 500 }}>{entry.title}</span>
                           <StatusBadge status={badgeStatus(entry.status)} label={entry.status} />
                         </div>
                         <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                           {entry.ts ? new Date(entry.ts * 1000).toLocaleString() : "—"}
                         </span>
                       </div>
-                      <div className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                      <div className="mono" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
                         {entry.subtitle}
                       </div>
                       {entry.detail && entry.detail !== "{}" && (

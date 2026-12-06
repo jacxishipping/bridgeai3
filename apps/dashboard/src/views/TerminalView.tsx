@@ -3,6 +3,8 @@ import { Play, Plus, Square, Terminal } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { DeviceRecord, TerminalSessionSummary } from "../types";
 import { Button, Chip, StatusBadge, SurfaceCard } from "../components/ui";
+import { SessionStatePanel, type SessionPhase } from "../components/SessionState";
+import { EmptyState } from "../components/EmptyState";
 
 const QUICK_SNIPPETS = [
   { label: "System Info", cmd: "uname -a || systeminfo | findstr /B /C:\"OS\"\n" },
@@ -28,6 +30,10 @@ export function TerminalView({
   ]);
   const [cmdInput, setCmdInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<SessionPhase>("idle");
+  const [failReason, setFailReason] = useState<string | undefined>(undefined);
+  const [policyRule, setPolicyRule] = useState<string | undefined>(undefined);
+  const [attempts, setAttempts] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const termEndRef = useRef<HTMLDivElement>(null);
 
@@ -37,10 +43,29 @@ export function TerminalView({
       setSessions(list);
       if (list.length > 0 && !activeSessionId) {
         setActiveSessionId(list[0].session_id);
+        setPhase("live");
       }
     } catch {
       setSessions([]);
     }
+  }
+
+  /** Map an API failure to a named session state so the operator knows
+   *  whether to retry, pick another device, or change policy. */
+  function classifyError(err: unknown): void {
+    const msg = err instanceof Error ? err.message : String(err);
+    setFailReason(msg);
+    if (/policy|tier|not allowed|forbidden|403/i.test(msg)) {
+      setPhase("denied");
+      setPolicyRule(/tier\s*([0-9])/i.exec(msg)?.[0]);
+    } else if (/404|not found|unsupported|capability/i.test(msg)) {
+      setPhase("unsupported");
+    } else if (/reach|offline|timeout|unavailable|ECONN|network/i.test(msg)) {
+      setPhase("unreachable");
+    } else {
+      setPhase("dropped");
+    }
+    onToast(msg);
   }
 
   useEffect(() => {
@@ -107,14 +132,20 @@ export function TerminalView({
 
   async function handleStartSession() {
     setBusy(true);
+    setFailReason(undefined);
+    setPolicyRule(undefined);
+    setPhase("connecting");
+    setAttempts((a) => a + 1);
     try {
       const s = await api.createTerminalSession(deviceId, 120, 32);
       setOutputLines([`[session ${s.session_id} attached to ${deviceId}]`]);
       setActiveSessionId(s.session_id);
+      setPhase("live");
+      setAttempts(0);
       await refreshSessions(deviceId);
       onToast(`Terminal session ${s.session_id} started`);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to start terminal");
+      classifyError(err);
     } finally {
       setBusy(false);
     }
@@ -124,13 +155,28 @@ export function TerminalView({
     if (!activeSessionId || !text) return;
     try {
       await api.sendTerminalInput(deviceId, activeSessionId, text);
+      if (phase !== "live") setPhase("live");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to send input");
+      classifyError(err);
+      setActiveSessionId(null);
     }
   }
 
+  async function handleCloseSession() {
+    if (!activeSessionId) return;
+    try {
+      await api.closeTerminalSession(deviceId, activeSessionId);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Close failed");
+    }
+    setActiveSessionId(null);
+    setPhase("idle");
+    await refreshSessions(deviceId);
+    onToast("Terminal session closed");
+  }
+
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div
         style={{
           display: "flex",
@@ -141,10 +187,10 @@ export function TerminalView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Live Interactive Terminal
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Policy-gated PTY / relayed shell sessions streamed via SSE into enrolled endpoints.
           </p>
         </div>
@@ -158,16 +204,7 @@ export function TerminalView({
             <Plus size={14} /> New PTY Session
           </Button>
           {activeSessionId && (
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={async () => {
-                await api.closeTerminalSession(deviceId, activeSessionId);
-                setActiveSessionId(null);
-                await refreshSessions(deviceId);
-                onToast("Terminal session closed");
-              }}
-            >
+            <Button variant="danger" size="sm" onClick={() => void handleCloseSession()}>
               <Square size={12} /> Close
             </Button>
           )}
@@ -226,21 +263,54 @@ export function TerminalView({
         </div>
       </SurfaceCard>
 
-      <div
-        className="terminal"
-        style={{
-          minHeight: 390,
-          maxHeight: "62vh",
-          overflowY: "auto",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", flex: 1 }}>
-          {outputLines.join("")}
-        </pre>
-        <div ref={termEndRef} />
-      </div>
+      {devices.length === 0 && !activeSessionId ? (
+        <EmptyState
+          title="No devices enrolled"
+          detail="A PTY session runs on an enrolled device. Install the agent on a machine you want a shell on, then pick it from the device list."
+          action={
+            <Button size="sm" variant="primary" onClick={() => onToast("Enroll a node from Fleet & Devices first")}>
+              How to enroll
+            </Button>
+          }
+        />
+      ) : !activeSessionId || phase !== "live" ? (
+        <SessionStatePanel
+          phase={busy ? "connecting" : phase}
+          reason={failReason}
+          policyRule={policyRule}
+          attempt={attempts > 0 ? attempts : undefined}
+          maxAttempts={3}
+          deviceName={devices.find((d) => d.id === deviceId)?.name ?? deviceId}
+          onStart={() => void handleStartSession()}
+          onRetry={() => {
+            setPhase("idle");
+            setFailReason(undefined);
+          }}
+          onReconnect={() => void handleStartSession()}
+          onCancel={() => {
+            abortRef.current?.abort();
+            setBusy(false);
+            setPhase("idle");
+          }}
+          onSelectDevice={() => onToast("Pick a device above — only enrolled nodes can host a PTY")}
+        />
+      ) : (
+        <div
+          className="terminal"
+          style={{
+            minHeight: 390,
+            maxHeight: "62vh",
+            overflowY: "auto",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", flex: 1 }}>
+            {outputLines.join("")}
+          </pre>
+          <div ref={termEndRef} />
+        </div>
+      )}
 
       <form
         onSubmit={(e) => {
@@ -256,8 +326,8 @@ export function TerminalView({
           className="field mono"
           placeholder={
             activeSessionId
-              ? "Type command + Enter..."
-              : "Start a PTY session first..."
+              ? "Type a command and press Enter"
+              : "Start a session first"
           }
           disabled={!activeSessionId}
           value={cmdInput}

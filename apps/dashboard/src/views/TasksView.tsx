@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowUpDown, ExternalLink, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Download, ExternalLink, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { DeadLetterRecord, DeviceRecord, TaskRecord, TraceTimeline } from "../types";
 import {
@@ -81,6 +81,37 @@ export function TasksView({
   const [includeReplayed, setIncludeReplayed] = useState(false);
   const [dlqLoading, setDlqLoading] = useState(false);
   const [dlqBusyId, setDlqBusyId] = useState<string | null>(null);
+
+  /** Export the visible task list. Same JSONL shape as the audit export. */
+  async function handleExportJsonl() {
+    try {
+      const rows = tasks.map((t) => ({
+        id: t.id,
+        device_id: t.device_id,
+        tool: t.tool,
+        tier: t.tier ?? null,
+        status: t.status,
+        attempt: t.attempt ?? 1,
+        created_by: t.created_by ?? null,
+        created_at: t.created_at,
+        updated_at: t.updated_at,
+        trace_id: t.trace_id ?? null,
+      }));
+      const blob = new Blob(
+        rows.map((r) => JSON.stringify(r) + "\n"),
+        { type: "application/x-ndjson;charset=utf-8" },
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "tasks.jsonl";
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast(`Exported ${rows.length} tasks as JSONL`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "Export failed");
+    }
+  }
 
   // Inspector Drawer
   const [inspectedTask, setInspectedTask] = useState<TaskRecord | null>(null);
@@ -279,7 +310,7 @@ export function TasksView({
   }
 
   return (
-    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+    <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div
         style={{
           display: "flex",
@@ -290,15 +321,18 @@ export function TasksView({
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em" }}>
+          <h1 className="page-title">
             Task Explorer &amp; Dead-Letter Queue
           </h1>
-          <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+          <p className="page-sub">
             Inspect remote tool invocations, retry budgets, dead-lettered failures, and end-to-end traces.
           </p>
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
+          <Button size="sm" onClick={() => void handleExportJsonl()}>
+            <Download size={13} /> Export JSONL
+          </Button>
           <Button
             size="sm"
             onClick={async () => {
@@ -351,7 +385,7 @@ export function TasksView({
                 type="text"
                 className="field"
                 style={{ width: 250 }}
-                placeholder="Search task ID, tool, device, trace..."
+                placeholder="Search task ID, tool, device, trace"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -376,7 +410,7 @@ export function TasksView({
               </div>
             </div>
 
-            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
               {selectedIds.size} selected
             </span>
           </div>
@@ -450,7 +484,7 @@ export function TasksView({
                               padding: "1px 5px",
                               borderRadius: 4,
                               background: "rgba(239,68,68,0.16)",
-                              color: "var(--red)",
+                              color: "var(--err)",
                             }}
                           >
                             DLQ
@@ -460,7 +494,7 @@ export function TasksView({
                       <td>
                         <div>{t.tool}</div>
                         {(t.max_attempts ?? 1) > 1 && (
-                          <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                          <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                             attempt {t.attempt ?? 0}/{t.max_attempts}
                           </div>
                         )}
@@ -471,7 +505,7 @@ export function TasksView({
                       <td>
                         <StatusBadge status={statusKind(t.status)} label={t.status} />
                         {t.failure_class && (
-                          <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 2 }}>
+                          <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
                             {t.failure_class}
                           </div>
                         )}
@@ -536,8 +570,8 @@ export function TasksView({
               gap: 10,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 600 }}>
-              <AlertTriangle size={15} style={{ color: "var(--amber)" }} />
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500 }}>
+              <AlertTriangle size={15} style={{ color: "var(--warn)" }} />
               Dead-Lettered Tasks ({dlqItems.length})
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -575,7 +609,7 @@ export function TasksView({
                     <tr key={item.id}>
                       <td>
                         <div className="mono" style={{ fontWeight: 500, fontSize: 12 }}>{item.task_id}</div>
-                        <div className="mono" style={{ fontSize: 10.5, color: "var(--text-muted)" }}>
+                        <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
                           {item.id} · {new Date(item.created_at * 1000).toLocaleString()}
                         </div>
                       </td>
@@ -587,7 +621,7 @@ export function TasksView({
                       </td>
                       <td>
                         <StatusBadge status="err" label={item.failure_class || "permanent"} />
-                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 3, maxWidth: 260 }}>
+                        <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 3, maxWidth: 260 }}>
                           {item.failure_reason || item.last_error || "—"}
                         </div>
                       </td>
@@ -648,7 +682,7 @@ export function TasksView({
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div>
-            <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
               Quick Templates (Tier 1 Read-Only Diagnostics):
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -699,7 +733,7 @@ export function TasksView({
                   setToolName(e.target.value);
                   setPreflight(null);
                 }}
-                placeholder="get_system_info, list_processes..."
+                placeholder="get_system_info, list_processes"
               />
             </div>
             <div>
@@ -731,9 +765,9 @@ export function TasksView({
           </div>
 
           {preflight && (
-            <SurfaceCard style={{ padding: 12, background: "var(--bg-elevated)" }}>
+            <SurfaceCard style={{ padding: 12, background: "var(--bg-raised)" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-                <span style={{ fontSize: 12, fontWeight: 600 }}>Dry-Run / Policy Preflight</span>
+                <span style={{ fontSize: 12, fontWeight: 500 }}>Dry-Run / Policy Preflight</span>
                 <StatusBadge
                   status={
                     preflight.decision === "allowed" || preflight.allowed === true
@@ -881,7 +915,7 @@ export function TasksView({
               {taskDetail.failure_class && (
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
                   <span style={{ color: "var(--text-muted)" }}>Failure</span>
-                  <span className="mono" style={{ color: "var(--red)" }}>
+                  <span className="mono" style={{ color: "var(--err)" }}>
                     {taskDetail.failure_class}: {taskDetail.failure_reason || "—"}
                   </span>
                 </div>
@@ -895,7 +929,7 @@ export function TasksView({
             </SurfaceCard>
 
             <div>
-              <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 6 }}>
+              <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6 }}>
                 Arguments
               </div>
               <div className="terminal">{taskDetail.args_json || "{}"}</div>
@@ -910,7 +944,7 @@ export function TasksView({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: "var(--text-muted)",
                       marginBottom: 6,
                     }}
@@ -926,7 +960,7 @@ export function TasksView({
                       fontSize: 11,
                       padding: "6px 10px",
                       borderRadius: 6,
-                      background: "var(--bg-elevated)",
+                      background: "var(--bg-raised)",
                       border: "1px solid var(--border-hair)",
                       marginBottom: 6,
                       color: "var(--text-secondary)",
@@ -943,7 +977,7 @@ export function TasksView({
 
             {/* Approval-to-Audit Timeline (Release 3) */}
             <div>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 8 }}>
                 Approval-to-Audit Timeline
               </div>
               {(() => {
@@ -954,7 +988,7 @@ export function TasksView({
                       id: `ap-${ap.id}`,
                       title: `Approval ${ap.status} · ${ap.tool || taskDetail.tool}`,
                       meta: `${ap.decided_by || ap.requested_by || "operator"} · ${ap.reason || "policy gate"}`,
-                      color: ap.status === "approved" ? "var(--emerald)" : ap.status === "denied" ? "var(--rose)" : "var(--amber)",
+                      color: ap.status === "approved" ? "var(--ok)" : ap.status === "denied" ? "var(--err)" : "var(--warn)",
                       ts: ap.decided_at || ap.created_at || 0,
                     });
                   }
@@ -972,7 +1006,7 @@ export function TasksView({
                       id: `au-${au.id}`,
                       title: `Audit · ${au.tool} (${au.decision})`,
                       meta: `${new Date(au.ts * 1000).toLocaleTimeString()} · actor=${au.actor || "system"}`,
-                      color: au.decision === "denied" ? "var(--rose)" : "var(--emerald)",
+                      color: au.decision === "denied" ? "var(--err)" : "var(--ok)",
                       ts: au.ts,
                     });
                   }
@@ -991,7 +1025,7 @@ export function TasksView({
                 return items.length > 0 ? (
                   <TimelineFeed items={items} />
                 ) : (
-                  <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
                     No lifecycle or audit events recorded for this task yet.
                   </div>
                 );
