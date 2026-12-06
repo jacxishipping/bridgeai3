@@ -378,7 +378,7 @@ Resources:
             usermod -aG docker ubuntu
 
             # Clone app
-            git clone https://github.com/jacxishipping/ai-bridge.git /opt/ai-bridge
+            git clone https://github.com/jacxishipping/bridgeai3.git /opt/ai-bridge
             chown -R ubuntu:ubuntu /opt/ai-bridge
 
             # Write .env.production

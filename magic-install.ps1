@@ -13,7 +13,7 @@
 #  - Starts the agent and verifies connection
 #
 #  Usage (PowerShell):
-#    irm https://raw.githubusercontent.com/jacxishipping/ai-bridge/main/magic-install.ps1 | iex
+#    irm https://raw.githubusercontent.com/jacxishipping/bridgeai3/main/magic-install.ps1 | iex
 #    Or locally: .\magic-install.ps1 -ControlUrl "https://jxiptvplayer.app"
 #    Support report without installing anything: .\magic-install.ps1 -Diagnose
 # ==============================================================================
@@ -293,7 +293,7 @@ if ((Test-Path "$CurrentDir\pyproject.toml") -and (Test-Path "$CurrentDir\src\ai
     }
 } elseif (-not (Test-Path "$InstallDir\pyproject.toml")) {
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    git clone "https://github.com/jacxishipping/ai-bridge.git" $InstallDir
+    git clone "https://github.com/jacxishipping/bridgeai3.git" $InstallDir
 } else {
     # Signed updates only (gate 13, Wave 7): a re-run NEVER does an
     # unsigned `git fetch origin main` / `git reset --hard origin/main`.

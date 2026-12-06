@@ -83,13 +83,18 @@ DOMAIN = os.environ.get("AI_BRIDGE_DOMAIN", "")
 BOOTSTRAP = os.environ.get("AI_BRIDGE_BOOTSTRAP", "")
 
 
-def _remote(step: str, cmd: str) -> None:
+def _remote(step: str, cmd: str, *, cwd: str | None = None) -> None:
     run_remote(step, cmd, key=KEY, host=HOST, ssm_instance_id=SSM_INSTANCE_ID,
-               app_dir=APP_DIR, aws_region=AWS_REGION)
+               app_dir=APP_DIR, aws_region=AWS_REGION, cwd=cwd)
 
 
 def bootstrap_ec2() -> None:
-    """First-time setup for a fresh EC2 instance."""
+    """First-time setup for a fresh EC2 instance.
+
+    Every step runs with ``cwd=""``: ``run_remote`` would otherwise prefix
+    ``cd <APP_DIR>``, which fails on a fresh host where that directory
+    does not exist yet — including on the very step that creates it.
+    """
     steps = [
         ("Update system", "sudo apt-get update -qq && sudo apt-get upgrade -y -qq"),
         ("Install Docker", "curl -fsSL https://get.docker.com | sudo bash"),
@@ -98,12 +103,13 @@ def bootstrap_ec2() -> None:
          "sudo curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-$(uname -s)-$(uname -m) "
          "-o /usr/local/lib/docker/cli-plugins/docker-compose && sudo chmod +x /usr/local/lib/docker/cli-plugins/docker-compose"),
         ("Add ubuntu to docker group", "sudo usermod -aG docker ubuntu"),
-        ("Clone repo", f"sudo git clone https://github.com/jacxishipping/ai-bridge.git {APP_DIR} && sudo chown -R ubuntu:ubuntu {APP_DIR}"),
+        ("Clone repo",
+         f"sudo git clone https://github.com/jacxishipping/bridgeai3.git {APP_DIR} && sudo chown -R ubuntu:ubuntu {APP_DIR}"),
         ("Create data dirs",
-         f"sudo mkdir -p {APP_DIR}/data {{APP_DIR}}/workspace && sudo chown -R ubuntu:ubuntu {APP_DIR}/data {APP_DIR}/workspace"),
+         f"sudo mkdir -p {APP_DIR}/data {APP_DIR}/workspace && sudo chown -R ubuntu:ubuntu {APP_DIR}/data {APP_DIR}/workspace"),
     ]
     for step, cmd in steps:
-        _remote(step, cmd)
+        _remote(step, cmd, cwd="")
     print("\n✅ EC2 bootstrap complete. Set up your .env.production and deploy.")
     print("NOTE: bootstrap clones floating main for first-time setup only —")
     print("run a pinned deploy (this script, --commit or signed manifest)")

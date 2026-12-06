@@ -28,6 +28,7 @@ from deployment.deploy_common import (
     is_valid_commit_sha,
     normalize_commit_sha,
     pinned_checkout_command,
+    remote_shell_command,
     resolve_pinned_commit,
     wait_for_health,
 )
@@ -165,6 +166,30 @@ class TestPinnedCheckoutCommand:
     def test_invalid_sha_refused_before_any_command(self):
         with pytest.raises(ValueError):
             pinned_checkout_command("main")
+
+
+# ---------------------------------------------------------------------------
+# Remote shell command composition (string only — never executed)
+# ---------------------------------------------------------------------------
+
+class TestRemoteShellCommand:
+    def test_defaults_to_cd_into_app_dir(self):
+        assert remote_shell_command("ls", app_dir="/opt/ai-bridge") == (
+            "cd /opt/ai-bridge && ls"
+        )
+
+    def test_explicit_cwd_overrides_app_dir(self):
+        assert remote_shell_command("ls", app_dir="/opt/ai-bridge", cwd="/srv/app") == (
+            "cd /srv/app && ls"
+        )
+
+    def test_empty_cwd_skips_cd_entirely(self):
+        # Bootstrap steps must run before APP_DIR exists: a `cd` prefix
+        # would fail and `&&` would swallow the real command.
+        assert remote_shell_command("sudo apt-get update", app_dir="/opt/ai-bridge", cwd="") == (
+            "sudo apt-get update"
+        )
+        assert "cd " not in remote_shell_command("true", cwd="")
 
 
 # ---------------------------------------------------------------------------
@@ -310,6 +335,38 @@ class TestDeployScriptsUseSharedModule:
 
     def test_aws_keeps_bootstrap(self):
         assert "bootstrap_ec2" in DEPLOY_AWS.read_text(encoding="utf-8")
+
+    def test_aws_bootstrap_has_no_unbalanced_app_dir_brace(self):
+        # `{{APP_DIR}}` is an escaped literal in the f-string, so it made
+        # mkdir/chown target a real directory named `{APP_DIR}/workspace`.
+        assert "{{APP_DIR}}" not in DEPLOY_AWS.read_text(encoding="utf-8")
+
+    def test_aws_bootstrap_runs_before_app_dir_exists(self):
+        text = DEPLOY_AWS.read_text(encoding="utf-8")
+        assert 'cwd=""' in text, "bootstrap must skip the cd <APP_DIR> prefix"
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            DEPLOY_AWS,
+            REPO_ROOT / "magic-install.sh",
+            REPO_ROOT / "deployment" / "linux" / "magic-install.sh",
+            REPO_ROOT / "magic-install.ps1",
+            REPO_ROOT / "deployment" / "aws" / "cloudformation.yml",
+        ],
+        ids=["deploy_to_aws", "magic-install.sh", "magic-install-linux.sh",
+             "magic-install.ps1", "cloudformation.yml"],
+    )
+    def test_installers_clone_the_canonical_repo(self, script):
+        # jacxishipping/ai-bridge is a stale repo: cloning it pins nothing
+        # that exists in this workspace (metal came up on da35a73 that way).
+        text = script.read_text(encoding="utf-8")
+        assert "jacxishipping/ai-bridge" not in text, (
+            f"{script.name} still points at the stale ai-bridge repo"
+        )
+        assert "jacxishipping/bridgeai3" in text, (
+            f"{script.name} must clone jacxishipping/bridgeai3"
+        )
 
     def test_droplet_keeps_force_recreate_restart(self):
         text = DEPLOY_DROPLET.read_text(encoding="utf-8")
