@@ -474,11 +474,32 @@ class UserIn(BaseModel):
 
 
 class PolicyIn(BaseModel):
+    """Global execution policy, as published from the dashboard.
+
+    Every field the dashboard sends must be accepted here. Pydantic's
+    default is ``extra='ignore'``, so anything missing from this model is
+    silently dropped by ``create_policy`` — which is exactly what happened
+    to ``allow_writes``, ``allow_shell``, ``allow_file_deletion``,
+    ``allow_package_install`` and ``max_tier_unattended`` before this
+    model was widened to match ``PolicyState``.
+
+    The newly-added fields are Optional so a partial update stores only
+    what it sent (``model_dump(exclude_none=True)``) instead of silently
+    flipping an unsent toggle to its default.
+    """
+
     allow_tier3: bool = False
     desktop_enabled: bool = False
     allowed_apps: list[str] = []
     allowed_services: list[str] = []
     note: str = ""
+    # Widened to match PolicyState / the effective-policy merge in
+    # get_effective_device_policy.
+    allow_writes: bool | None = None
+    allow_shell: bool | None = None
+    allow_file_deletion: bool | None = None
+    allow_package_install: bool | None = None
+    max_tier_unattended: int | None = None
 
 
 class WebhookIn(BaseModel):

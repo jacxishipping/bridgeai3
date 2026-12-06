@@ -11,8 +11,17 @@ supported remote-MCP / connector path or Gemini CLI instead.
 
 ## Gemini with OAuth (remote MCP)
 
-Gemini CLI and the Gemini app can both use a remote MCP server. Add the
-`ai-bridge` server to `~/.gemini/settings.json` with OAuth metadata:
+Gemini CLI and the Gemini app can both use a remote MCP server. The entry shape
+differs between Gemini clients and across releases, so treat this as
+illustrative and confirm against Gemini's own connector docs before pasting it —
+in particular `authorizationUrl` / `tokenUrl` / `clientId` / `pkce` below are
+**not** Claude Code's field names and may not be Gemini's either.
+
+What is constant for every client: the MCP endpoint is `https://<your-origin>/mcp`,
+the authorization server is `https://<your-origin>`, and the scopes you want are
+`offline_access mcp read` (add `write` only if Gemini should dispatch tasks or
+drive desktop input). `pkce: true` means the client sends PKCE S256, which this
+gateway requires of public clients.
 
 ```json
 {

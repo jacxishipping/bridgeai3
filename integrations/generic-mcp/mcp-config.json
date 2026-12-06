@@ -1,4 +1,5 @@
 {
+  "_comment": "Field names for a remote MCP server vary by client. The entry below is Claude Code's shape (type + url + oauth.scopes as a space-separated string); see ../claude/README.md. Other clients want their own keys — check that client's docs rather than copying this verbatim. Never put a client_secret or a Bearer token literal here; those belong in the client's credential store.",
   "mcpServers": {
     "ai-bridge-local": {
       "command": "/absolute/path/to/ai-bridge/.venv/bin/python",
@@ -6,12 +7,11 @@
       "env": { "AI_BRIDGE_WORKSPACE": "/home/YOUR_USER/ai-bridge-workspace" }
     },
     "ai-bridge-remote": {
+      "type": "http",
       "url": "https://your-control-plane.example/mcp",
-      "authorizationUrl": "https://your-control-plane.example/oauth/authorize",
-      "tokenUrl": "https://your-control-plane.example/oauth/token",
-      "clientId": "REPLACE_AFTER_OAUTH_REGISTER",
-      "scopes": ["offline_access", "mcp", "read"],
-      "pkce": true
+      "oauth": {
+        "scopes": "offline_access mcp read"
+      }
     }
   }
 }
