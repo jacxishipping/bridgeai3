@@ -180,7 +180,7 @@ Total documented variables: **154**
 | Variable | Observed default(s) | Referenced in |
 |---|---|---|
 | `AI_BRIDGE_GEMINI_API_KEY` | `''` | `src/ai_bridge/control/v1_routes.py` |
-| `AI_BRIDGE_GEMINI_LIVE_MODEL` | `'gemini-2.0-flash-live-001'` | `src/ai_bridge/control/live_vision.py` |
+| `AI_BRIDGE_GEMINI_LIVE_MODEL` | — | `src/ai_bridge/control/live_vision.py` |
 | `AI_BRIDGE_M365_ALLOW_WRITE` | `'0'` | `src/ai_bridge/connectors/microsoft365.py` |
 | `AI_BRIDGE_M365_CLIENT_ID` | `''` | `src/ai_bridge/connectors/microsoft365.py` |
 | `AI_BRIDGE_M365_CLIENT_SECRET` | `''` | `src/ai_bridge/connectors/microsoft365.py` |

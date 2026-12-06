@@ -41,6 +41,24 @@ _NSL1_CHANNEL_PREFIX = "aibridge:nsl1:"
 _LV_SNAPSHOT_PREFIX = "aibridge:livevision:snapshot:"
 _LV_CMD_CHANNEL = "aibridge:livevision:cmd"
 _SNAPSHOT_TTL_SEC = 300
+
+# Gemini Live requires an explicit user turn before it will emit anything.
+# Frames alone are accepted silently: the socket stays healthy and the
+# session reports "streaming" while last_text stays empty forever. The
+# adapter therefore asks for a description on a cadence, but only when new
+# frames have actually arrived since the previous question.
+_PROMPT_INTERVAL_SEC = 20.0
+
+# Live-capable models in preference order. "-live-001" style ids from the
+# v1beta docs are not universally enabled on API keys, and requesting a
+# model the key cannot serve fails the socket with a 1008 policy violation
+# rather than a usable error, so the observer walks this list and keeps the
+# first model that completes a setup handshake.
+_DEFAULT_LIVE_MODELS = (
+    "gemini-3.1-flash-live-preview",
+    "gemini-3.8-live",
+    "gemini-2.0-flash-live-001",
+)
 _WORKER_ID = uuid.uuid4().hex[:12]
 _feed_thread: threading.Thread | None = None
 _feed_stop = threading.Event()
@@ -60,7 +78,9 @@ class GeminiLiveObserver:
         self.session_id = session_id
         self.api_key = api_key
         self.instruction = instruction[:4000]
-        self.model = os.environ.get("AI_BRIDGE_GEMINI_LIVE_MODEL", "gemini-2.0-flash-live-001")
+        configured = (os.environ.get("AI_BRIDGE_GEMINI_LIVE_MODEL") or "").strip()
+        self.model_candidates = (configured,) if configured else _DEFAULT_LIVE_MODELS
+        self.model = self.model_candidates[0]
         self.status = "starting"
         self.last_error = ""
         self.last_text = ""
@@ -72,6 +92,7 @@ class GeminiLiveObserver:
         self._queue: asyncio.Queue[bytes] | None = None
         self._decoder: Any = None
         self._last_frame_sent = 0.0
+        self._frames_enqueued = 0
 
     def start(self) -> None:
         self._thread.start()
@@ -122,6 +143,7 @@ class GeminiLiveObserver:
                         jpeg = out.getvalue()
             if jpeg and self._loop and self._queue:
                 self._last_frame_sent = time.monotonic()
+                self._frames_enqueued += 1
                 self._loop.call_soon_threadsafe(self._offer_frame, jpeg)
                 self.last_frame_at = time.time()
                 self.updated_at = self.last_frame_at
@@ -163,36 +185,105 @@ class GeminiLiveObserver:
             "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             f"?key={self.api_key}"
         )
-        async with websockets.connect(url, max_size=16 * 1024 * 1024) as ws:
-            await ws.send(json.dumps({"setup": {
-                "model": f"models/{self.model}",
-                "responseModalities": ["AUDIO"],
-                "outputAudioTranscription": {},
-                "systemInstruction": {"parts": [{"text": self.instruction}]},
-            }}))
-            setup = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
-            if "setupComplete" not in setup:
-                raise RuntimeError(f"Gemini Live setup rejected: {setup}")
-            self.status = "streaming"
-            self.updated_at = time.time()
-            receiver = asyncio.create_task(self._receive(ws))
+        # A rejected setup closes the socket, so trying the next candidate
+        # model requires a fresh connection rather than another setup frame.
+        last_error = ""
+        for model in self.model_candidates:
+            self.model = model
             try:
-                while not self._stop.is_set():
-                    try:
-                        image = await asyncio.wait_for(self._queue.get(), timeout=1.0)
-                    except asyncio.TimeoutError:
-                        continue
-                    if not image:
-                        break
-                    await ws.send(json.dumps({"realtimeInput": {"video": {
-                        "data": base64.b64encode(image).decode("ascii"),
-                        "mimeType": "image/jpeg",
-                    }}}))
-            finally:
-                receiver.cancel()
-                await asyncio.gather(receiver, return_exceptions=True)
+                ws = await websockets.connect(url, max_size=16 * 1024 * 1024)
+            except Exception as exc:
+                last_error = f"{model}: connect failed: {exc}"
+                continue
+            try:
+                await self._handshake(ws)
+            except Exception as exc:
+                last_error = str(exc)
+                await ws.close()
+                continue
+            await self._stream(ws)
+            return
+        raise RuntimeError(f"Gemini Live setup rejected for every candidate model: {last_error}")
+
+    async def _stream(self, ws: Any) -> None:
+        self.status = "streaming"
+        self.updated_at = time.time()
+        receiver = asyncio.create_task(self._receive(ws))
+        try:
+            prompt_task = asyncio.create_task(self._prompt_loop(ws))
+            while not self._stop.is_set():
+                try:
+                    image = await asyncio.wait_for(self._queue.get(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    continue
+                if not image:
+                    break
+                await ws.send(json.dumps({"realtimeInput": {"video": {
+                    "data": base64.b64encode(image).decode("ascii"),
+                    "mimeType": "image/jpeg",
+                }}}))
+        finally:
+            prompt_task.cancel()
+            receiver.cancel()
+            await asyncio.gather(prompt_task, receiver, return_exceptions=True)
+            try:
+                await ws.close()
+            except Exception:
+                logger.debug("live_vision: socket close failed", exc_info=True)
         self.status = "stopped"
         self.updated_at = time.time()
+
+    async def _handshake(self, ws: Any) -> None:
+        """Complete the Live setup for the current candidate model.
+
+        ``responseModalities`` and ``outputAudioTranscription`` belong to
+        ``generationConfig`` / the setup root respectively; the Live API
+        rejects them elsewhere with a 1007 "Unknown name" close. MODALITY_TEXT
+        is not an option on these models, so text output comes from
+        transcribing the audio track.
+        """
+        setup_payload = {
+            "model": f"models/{self.model}",
+            "generationConfig": {"responseModalities": ["AUDIO"]},
+            "outputAudioTranscription": {},
+            "systemInstruction": {"parts": [{"text": self.instruction}]},
+        }
+        await ws.send(json.dumps({"setup": setup_payload}))
+        reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+        if "setupComplete" in reply:
+            return
+        raise RuntimeError(f"{self.model}: {json.dumps(reply)[:300]}")
+
+    async def _prompt_loop(self, ws: Any) -> None:
+        """Ask for a description when frames arrived but no answer followed.
+
+        Without this the model consumes video and stays silent forever, so a
+        session looks healthy while nothing is ever analysed. Only prompt
+        when a frame has landed since the last request, so a still screen
+        costs no tokens.
+        """
+        # Seed from the current count so a freshly started observer does not
+        # immediately ask about a screen it has not received yet.
+        last_prompt_frames = self._frames_enqueued
+        while not self._stop.is_set():
+            try:
+                await asyncio.sleep(_PROMPT_INTERVAL_SEC)
+            except asyncio.CancelledError:
+                raise
+            if self._stop.is_set():
+                return
+            if self._frames_enqueued == last_prompt_frames:
+                continue
+            last_prompt_frames = self._frames_enqueued
+            question = self.instruction or "Describe what is on the screen right now."
+            try:
+                await ws.send(json.dumps({"clientContent": {
+                    "turns": [{"role": "user", "parts": [{"text": question}]}],
+                    "turnComplete": True,
+                }}))
+            except Exception:
+                logger.debug("live_vision: prompt send failed", exc_info=True)
+                return
 
     async def _receive(self, ws: Any) -> None:
         async for raw in ws:

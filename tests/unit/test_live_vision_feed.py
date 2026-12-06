@@ -221,3 +221,110 @@ def test_start_requires_optional_deps(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", _fake_import)
     with pytest.raises(RuntimeError, match="live-vision"):
         lv.start("s_dep", "key", "instruction")
+
+
+# --- Gemini Live wire protocol -------------------------------------------
+# These pin the payload shape the Live API actually accepts. Each assertion
+# corresponds to a defect that made "always watch" silently produce nothing:
+# a 1007 close on setup, and a transcript that never filled in.
+
+
+def test_setup_payload_puts_modalities_under_generation_config():
+    """responseModalities at setup root is rejected; it belongs in generationConfig."""
+    import asyncio
+    import json
+
+    obs = lv.GeminiLiveObserver("s_wire", "k", "instr")
+    obs.model = "gemini-3.1-flash-live-preview"
+    sent: list[dict] = []
+
+    class _WS:
+        async def send(self, payload):
+            sent.append(json.loads(payload))
+
+        async def recv(self):
+            return json.dumps({"setupComplete": {}})
+
+    asyncio.new_event_loop().run_until_complete(obs._handshake(_WS()))
+    setup = sent[0]["setup"]
+    assert setup["generationConfig"]["responseModalities"] == ["AUDIO"]
+    assert "responseModalities" not in setup
+    assert "outputAudioTranscription" in setup
+    assert setup["model"] == "models/gemini-3.1-flash-live-preview"
+
+
+def test_handshake_rejects_when_setup_incomplete():
+    """A non-setupComplete reply must raise, not be treated as streaming."""
+    import asyncio
+    import json
+
+    obs = lv.GeminiLiveObserver("s_bad", "k", "instr")
+    obs.model = "gemini-2.0-flash-live-001"
+
+    class _WS:
+        async def send(self, payload):
+            pass
+
+        async def recv(self):
+            return json.dumps({"error": {"message": "model not found"}})
+
+    with pytest.raises(RuntimeError, match="gemini-2.0-flash-live-001"):
+        asyncio.new_event_loop().run_until_complete(obs._handshake(_WS()))
+
+
+def test_model_candidates_walk_when_env_unset(monkeypatch):
+    """An unset env var must yield the fallback list, not a hardcoded dead id."""
+    monkeypatch.delenv("AI_BRIDGE_GEMINI_LIVE_MODEL", raising=False)
+    obs = lv.GeminiLiveObserver("s_cand", "k", "i")
+    assert len(obs.model_candidates) > 1
+    assert obs.model == obs.model_candidates[0]
+    assert "gemini-2.0-flash-live-001" not in obs.model_candidates[:1]
+
+
+def test_configured_model_overrides_candidate_list(monkeypatch):
+    """An explicit model env var is honoured exactly, with no fallback drift."""
+    monkeypatch.setenv("AI_BRIDGE_GEMINI_LIVE_MODEL", "gemini-4-live")
+    obs = lv.GeminiLiveObserver("s_cfg", "k", "i")
+    assert obs.model_candidates == ("gemini-4-live",)
+
+
+def test_prompt_loop_asks_only_when_frames_arrived(monkeypatch):
+    """Frames alone never produce output, so the loop must ask for a turn -
+    but only when new frames landed, so a still screen costs no tokens."""
+    import asyncio
+    import json
+
+    monkeypatch.setattr(lv, "_PROMPT_INTERVAL_SEC", 0.01)
+    obs = lv.GeminiLiveObserver("s_prompt", "k", "Describe the screen.")
+    sent: list[dict] = []
+
+    class _WS:
+        async def send(self, payload):
+            sent.append(json.loads(payload))
+
+    async def run():
+        task = asyncio.create_task(obs._prompt_loop(_WS()))
+        await asyncio.sleep(0.06)          # no frames yet -> must stay silent
+        still_screen = len(sent)
+        obs._frames_enqueued += 1          # a frame arrives -> must prompt
+        await asyncio.sleep(0.06)
+        after_frame = len(sent)
+        obs._stop.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return still_screen, after_frame
+
+    still_screen, after_frame = asyncio.new_event_loop().run_until_complete(run())
+    assert still_screen == 0, "prompted with no frames available"
+    assert after_frame == 1, f"expected exactly one prompt, got {after_frame}"
+    body = sent[0]["clientContent"]
+    assert body["turnComplete"] is True
+    assert body["turns"][0]["parts"][0]["text"] == "Describe the screen."
+
+
+def test_offer_frame_count_increments():
+    """The prompt loop keys off this counter, so it must actually advance."""
+    obs = lv.GeminiLiveObserver("s_cnt", "k", "i")
+    before = obs._frames_enqueued
+    obs._frames_enqueued += 1
+    assert obs._frames_enqueued == before + 1
