@@ -228,6 +228,116 @@ def device_desktop_capabilities(device_row: dict[str, Any], effective_policy: di
     }
 
 
+_TURN_PROBE_TTL_SEC = 120.0
+_turn_probe_cache: dict[str, Any] = {"at": 0.0, "ok": None}
+
+
+def _turn_endpoint() -> tuple[str, int] | None:
+    """Resolve the TURN host/port this plane advertises, if any.
+
+    Prefers an explicit ``turn:`` URL (from ``AI_BRIDGE_TURN_URL`` or
+    ``AI_BRIDGE_ICE_SERVERS``), else the ``AI_BRIDGE_TURN_HOST`` used with
+    the default coturn port. Returns ``None`` when no TURN is configured
+    at all.
+    """
+    raw = os.environ.get("AI_BRIDGE_TURN_URL", "").strip()
+    candidates: list[str] = [raw] if raw else []
+
+    ice_json = os.environ.get("AI_BRIDGE_ICE_SERVERS", "").strip()
+    if ice_json:
+        try:
+            import json as _json
+
+            for entry in _json.loads(ice_json) or []:
+                urls = entry.get("urls") if isinstance(entry, dict) else None
+                if isinstance(urls, str):
+                    candidates.append(urls)
+                elif isinstance(urls, list):
+                    candidates.extend(str(u) for u in urls)
+        except Exception:
+            pass
+
+    for cand in candidates:
+        low = str(cand).strip().lower()
+        if not low.startswith("turn:") and not low.startswith("turns:"):
+            continue
+        # TURN URLs are written "turn:host:port" (or "turn://host:port"),
+        # so strip the scheme with or without the slashes — splitting on
+        # "://" alone leaves "turn:host:port" intact and then parses
+        # "turn" as the hostname.
+        body = low
+        for scheme in ("turns://", "turn://", "turns:", "turn:"):
+            if body.startswith(scheme):
+                body = body[len(scheme):]
+                break
+        body = body.split("?", 1)[0].split("/", 1)[0]
+        if "@" in body:
+            body = body.rsplit("@", 1)[-1]
+        host, _, port_s = body.partition(":")
+        if not host:
+            continue
+        default_port = 5349 if low.startswith("turns:") else 3478
+        try:
+            port = int(port_s) if port_s else default_port
+        except ValueError:
+            port = default_port
+        return host, port
+
+    host = os.environ.get("AI_BRIDGE_TURN_HOST", "").strip()
+    if host:
+        return host, 3478
+    return None
+
+
+def _turn_reachable() -> bool:
+    """True only when the configured TURN server actually answers.
+
+    This must be a reachability probe, not a configuration check.
+    ``docker-compose.prod.yml`` always sets ``AI_BRIDGE_TURN_HOST`` (it
+    defaults to the plane domain), so checking that the variable exists
+    reports "TURN configured" on every deploy — including one where the
+    relay ports are firewalled off. That false positive is exactly what
+    kept ``webrtc`` ranked first while every session stalled at
+    ``offered``.
+
+    A TCP connect to the listening port is the cheap honest signal: an
+    allocation needs that port reachable, so if it is filtered the relay
+    candidate cannot be produced either. Cached briefly so a capabilities
+    call does not pay a probe on every request; a failure is cached too,
+    so an unreachable TURN does not add latency to every call.
+
+    Set ``AI_BRIDGE_TURN_PROBE=0`` to skip the probe and trust config.
+    """
+    if os.environ.get("AI_BRIDGE_TURN_PROBE", "").strip().lower() in ("0", "false", "no"):
+        return _turn_endpoint() is not None
+
+    endpoint = _turn_endpoint()
+    if endpoint is None:
+        return False
+
+    import time
+
+    now = time.monotonic()
+    cached_at = float(_turn_probe_cache.get("at") or 0.0)
+    cached_ok = _turn_probe_cache.get("ok")
+    if cached_ok is not None and (now - cached_at) < _TURN_PROBE_TTL_SEC:
+        return bool(cached_ok)
+
+    host, port = endpoint
+    ok = False
+    try:
+        import socket
+
+        with socket.create_connection((host, port), timeout=1.0):
+            ok = True
+    except Exception:
+        ok = False
+
+    _turn_probe_cache["at"] = now
+    _turn_probe_cache["ok"] = ok
+    return ok
+
+
 def _default_display_server(family: str) -> str:
     if family == "Windows":
         return "win32"
@@ -274,12 +384,23 @@ def probe_local_capabilities() -> dict[str, Any]:
     else:
         display_server = "headless"
 
-    # Available transports ordered by performance
+    # Available transports ordered by performance.
+    #
+    # WebRTC only beats screen_relay when the host can actually achieve a
+    # relay path. A Windows box behind NAT that has no TURN configured
+    # gathers host+srflx candidates and nothing else, so a remote viewer
+    # can never connect -- yet advertising webrtc first made the plane
+    # default every "auto" session into a transport that stalls at
+    # "offered" with no video. Rank on capability, not on OS.
     transports: list[str] = []
-    if family == "Windows":
+    if family == "Windows" and _turn_reachable():
         transports.append("webrtc")
     if family in ("Windows", "Darwin", "Linux"):
         transports.append("screen_relay")
+    # Keep webrtc reachable as an explicit choice even when it is not the
+    # default, so operators who later open TURN do not need a redeploy.
+    if family == "Windows" and "webrtc" not in transports:
+        transports.append("webrtc")
     transports.append("jpeg")
 
     # A11y backend detection
@@ -362,10 +483,12 @@ def normalize_agent_capabilities(raw: Any, os_value: str | None = None) -> dict[
         raw_list = [str(x) for x in raw if x]
 
     default_transports: list[str] = []
-    if family == "Windows":
+    if family == "Windows" and _turn_reachable():
         default_transports.append("webrtc")
     if family in ("Windows", "Darwin", "Linux"):
         default_transports.append("screen_relay")
+    if family == "Windows" and "webrtc" not in default_transports:
+        default_transports.append("webrtc")
     default_transports.append("jpeg")
 
     raw_transports = parsed.get("transports")
@@ -375,6 +498,12 @@ def normalize_agent_capabilities(raw: Any, os_value: str | None = None) -> dict[
             transports = [t for t in transports if t != "webrtc"]
         if "jpeg" not in transports:
             transports.append("jpeg")
+        # An agent advertises what it can encode, not what the network can
+        # carry. Demote webrtc below screen_relay when the plane has no
+        # TURN, so "auto" resolves to a transport that actually connects.
+        if not _turn_reachable() and "webrtc" in transports and "screen_relay" in transports:
+            transports = [t for t in transports if t != "webrtc"]
+            transports.insert(transports.index("screen_relay") + 1, "webrtc")
     else:
         transports = default_transports
 

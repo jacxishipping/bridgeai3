@@ -77,6 +77,24 @@ if [ ! -f "$ENV_FILE" ]; then
     # TURN shared secret (R-P0-15): docker-compose.prod.yml fails fast
     # without it, so it must be generated here alongside the others.
     TURN_SECRET=$(openssl rand -hex 32)
+    # Public IP for coturn's --external-ip (F13-05). EC2 sits behind 1:1
+    # NAT: coturn would otherwise advertise the container's 172.x bridge
+    # address as the relay candidate, which no peer can reach, so WebRTC
+    # gathered host+srflx and never a relay candidate. Ask the instance
+    # metadata service; fall back to the IMDSv2 token flow, then to
+    # ipify, then to empty (coturn then auto-detects).
+    PUBLIC_IP=""
+    if command -v curl >/dev/null 2>&1; then
+        IMDS_TOKEN=$(curl -s -m 2 -X PUT "http://169.254.169.254/latest/api/token" \
+            -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || true)
+        if [ -n "$IMDS_TOKEN" ]; then
+            PUBLIC_IP=$(curl -s -m 2 -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+                "http://169.254.169.254/latest/meta-data/public-ipv4" 2>/dev/null || true)
+        fi
+        if [ -z "$PUBLIC_IP" ]; then
+            PUBLIC_IP=$(curl -s -m 3 https://api.ipify.org 2>/dev/null || true)
+        fi
+    fi
     
     cat > "$ENV_FILE" <<EOF
 # ==============================================================================
@@ -103,6 +121,9 @@ AI_BRIDGE_ENABLE_LEGACY_ADMIN_TOKEN=1
 SECRET_KEY=${SECRET_KEY}
 AI_BRIDGE_CSRF_SECRET=${CSRF_SECRET}
 AI_BRIDGE_TURN_SECRET=${TURN_SECRET}
+# Public IP coturn advertises as its relay address (F13-05). Required by
+# docker-compose.prod.yml; without it the relay candidate is unreachable.
+AI_BRIDGE_PUBLIC_IP=${PUBLIC_IP}
 # Tier 3 (shell/desktop control) is OFF by default (R-P0-14).
 # Explicit opt-in only: change to 1 to enable.
 AI_BRIDGE_ALLOW_TIER3=0
@@ -130,6 +151,35 @@ set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 set +a
+
+# 3b. Backfill AI_BRIDGE_PUBLIC_IP into an existing .env.production.
+# docker-compose.prod.yml fails fast without it now (coturn needs it for
+# --external-ip). A fresh deploy writes it above, but an existing install
+# has an .env.production that predates this requirement — without this
+# backfill the next deploy would abort on the compose fail-fast.
+if ! grep -q '^AI_BRIDGE_PUBLIC_IP=.' "$ENV_FILE" 2>/dev/null; then
+    BACKFILL_IP=""
+    if command -v curl >/dev/null 2>&1; then
+        IMDS_TOKEN=$(curl -s -m 2 -X PUT "http://169.254.169.254/latest/api/token" \
+            -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || true)
+        if [ -n "$IMDS_TOKEN" ]; then
+            BACKFILL_IP=$(curl -s -m 2 -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+                "http://169.254.169.254/latest/meta-data/public-ipv4" 2>/dev/null || true)
+        fi
+        if [ -z "$BACKFILL_IP" ]; then
+            BACKFILL_IP=$(curl -s -m 3 https://api.ipify.org 2>/dev/null || true)
+        fi
+    fi
+    if [ -n "$BACKFILL_IP" ]; then
+        log_info "Adding AI_BRIDGE_PUBLIC_IP=$BACKFILL_IP to $ENV_FILE (coturn --external-ip)"
+        printf '\n# Public IP coturn advertises as its relay address (added automatically).\nAI_BRIDGE_PUBLIC_IP=%s\n' "$BACKFILL_IP" >> "$ENV_FILE"
+        chmod 600 "$ENV_FILE"
+        export AI_BRIDGE_PUBLIC_IP="$BACKFILL_IP"
+    else
+        log_warn "Could not detect this host's public IP; set AI_BRIDGE_PUBLIC_IP in $ENV_FILE before deploying, or coturn will refuse to start."
+        exit 1
+    fi
+fi
 
 # 4. SSL / TLS Certificate Validation
 DOMAIN="${DOMAIN:-ec2-77-114-76-12.us-east-2.compute.amazonaws.com}"

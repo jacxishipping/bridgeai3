@@ -3,7 +3,7 @@
 > Generated from `src/ai_bridge/` and `agents/` by `scripts/generate_env_reference.py`.
 > Run `python scripts/generate_env_reference.py` after adding or removing configuration variables.
 
-Total documented variables: **153**
+Total documented variables: **154**
 
 ## Control plane & runtime
 
@@ -43,7 +43,7 @@ Total documented variables: **153**
 | `AI_BRIDGE_GATEWAY_VERIFY_URL` | `'http://127.0.0.1:8002/internal/verify'` | `src/ai_bridge/control/combined.py`, `src/ai_bridge/device_routing.py`, `src/ai_bridge/server.py` |
 | `AI_BRIDGE_GIT_COMMIT` | `''` | `agents/common/poller.py` |
 | `AI_BRIDGE_HTTP` | — | `src/ai_bridge/server.py` |
-| `AI_BRIDGE_ICE_SERVERS` | `''` | `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/webrtc_stream.py` |
+| `AI_BRIDGE_ICE_SERVERS` | `''` | `src/ai_bridge/control/desktop_capabilities.py`, `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/webrtc_stream.py` |
 | `AI_BRIDGE_INSTALL_DIR` | `''` | `agents/macos/agent_main.py`, `agents/windows/agent_main.py` |
 | `AI_BRIDGE_JSON_LOGS` | `'1'` | `src/ai_bridge/logging_config.py` |
 | `AI_BRIDGE_LIBWEBRTC_E2E_VERIFIED` | `''` | `src/ai_bridge/control/desktop_capabilities.py`, `src/ai_bridge/native_encode.py` |
@@ -168,9 +168,10 @@ Total documented variables: **153**
 | `AI_BRIDGE_DESKTOP_AUDIO` | `''` | `src/ai_bridge/desktop_audio.py`, `src/ai_bridge/webrtc_stream.py` |
 | `AI_BRIDGE_DESKTOP_ENABLED` | `'0'` | `src/ai_bridge/control/app.py`, `src/ai_bridge/control/task_service.py` |
 | `AI_BRIDGE_TURN_CREDENTIAL` | `''` | `src/ai_bridge/webrtc_stream.py` |
-| `AI_BRIDGE_TURN_HOST` | `''` | `src/ai_bridge/webrtc_stream.py` |
+| `AI_BRIDGE_TURN_HOST` | `''` | `src/ai_bridge/control/desktop_capabilities.py`, `src/ai_bridge/webrtc_stream.py` |
+| `AI_BRIDGE_TURN_PROBE` | `''` | `src/ai_bridge/control/desktop_capabilities.py` |
 | `AI_BRIDGE_TURN_SECRET` | `''` | `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/webrtc_stream.py` |
-| `AI_BRIDGE_TURN_URL` | `''` | `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/webrtc_stream.py` |
+| `AI_BRIDGE_TURN_URL` | `''` | `src/ai_bridge/control/desktop_capabilities.py`, `src/ai_bridge/control/production_readiness.py`, `src/ai_bridge/webrtc_stream.py` |
 | `AI_BRIDGE_TURN_USERNAME` | `''` | `src/ai_bridge/webrtc_stream.py` |
 | `AI_BRIDGE_WEBRTC_INPUT_RPS` | `'250'` | `src/ai_bridge/webrtc_stream.py` |
 

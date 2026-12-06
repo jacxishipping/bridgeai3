@@ -46,7 +46,13 @@ def test_pillar_1_and_2_capability_discovery_and_device_intelligence(client: Tes
         "Windows 11",
     )
     assert win_caps["platform_family"] == "Windows"
-    assert win_caps["recommended_transport"] == "webrtc"
+    # WebRTC is only recommended as the top transport when the plane can
+    # actually supply a relay path. This test configures no TURN, so
+    # screen_relay must win: a NATed Windows device would otherwise be
+    # routed into a transport that gathers host+srflx and never a relay
+    # candidate, stalling at "offered" with no video.
+    assert win_caps["recommended_transport"] == "screen_relay"
+    assert "webrtc" in win_caps["transports"]
     assert win_caps["a11y_backend"] == "agent_desktop_ffi"
     assert win_caps["probed_by_agent"] is True
 
@@ -97,7 +103,9 @@ def test_pillar_1_and_2_capability_discovery_and_device_intelligence(client: Tes
     assert intel["online"] is True
     assert intel["health_score"] >= 80
     assert intel["readiness_state"] == "optimal"
-    assert intel["recommended_transport"] == "webrtc"
+    # No TURN relay is configured in this test, so a Windows device is
+    # recommended screen_relay rather than webrtc (see the comment above).
+    assert intel["recommended_transport"] == "screen_relay"
     assert intel["recommended_a11y_backend"] == "agent_desktop_cli"
     assert intel["context"]["foreground_window"] == "Visual Studio Code"
 
