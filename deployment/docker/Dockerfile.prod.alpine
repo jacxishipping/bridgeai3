@@ -1,0 +1,60 @@
+# ==============================================================================
+#  AI Bridge — Multi-Stage Production Dockerfile (Alpine variant)
+#  Hardened base-OS experiment: musl-based runtime to drop Debian base CVEs.
+#  Keep Dockerfile.prod as the default unless this is validated end-to-end.
+# ==============================================================================
+
+# --- Stage 1: Build Frontend Dashboard ---
+FROM node:22-alpine AS frontend-builder
+WORKDIR /build
+COPY apps/dashboard/package*.json ./
+RUN npm ci
+COPY apps/dashboard/ ./
+RUN npm run build
+
+# --- Stage 2: Production Python Runtime ---
+FROM python:3.12-alpine
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    AI_BRIDGE_DATA_DIR=/var/lib/ai-bridge \
+    AI_BRIDGE_WORKSPACE=/var/lib/ai-bridge/workspace
+
+WORKDIR /app
+
+# Minimal runtime utilities (Alpine package manager)
+RUN apk add --no-cache curl ca-certificates procps
+
+# Install Python production dependencies
+COPY pyproject.toml README.md ./
+COPY src/ ./src/
+COPY migrations/ ./migrations/
+RUN pip install --no-cache-dir -e ".[prod,live-vision]"
+
+# Copy built dashboard assets from Stage 1
+COPY --from=frontend-builder /build/dist /app/apps/dashboard/dist
+
+# Security hardening: Create non-root user
+RUN addgroup -g 1001 aibridge && \
+    adduser -u 1001 -G aibridge -s /bin/sh -D aibridge && \
+    mkdir -p /var/lib/ai-bridge/workspace /var/lib/ai-bridge/logs && \
+    chown -R aibridge:aibridge /app /var/lib/ai-bridge
+
+USER aibridge
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://127.0.0.1:8000/health/ready || exit 1
+
+ENV AI_BRIDGE_WORKERS=4
+ENV AI_BRIDGE_AGENT_REPO_DIR=/app
+
+CMD ["gunicorn", \
+     "-w", "4", \
+     "-k", "uvicorn.workers.UvicornWorker", \
+     "-b", "0.0.0.0:8000", \
+     "--access-logfile", "-", \
+     "--error-logfile", "-", \
+     "ai_bridge.control.app:create_app()"]

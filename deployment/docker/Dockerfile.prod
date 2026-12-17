@@ -25,11 +25,14 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Install minimal runtime system utilities
+# Install minimal runtime system utilities, then apply Debian security
+# updates so the runtime layer does not ship known-vulnerable package
+# revisions from the base image (Docker Scout CVE scan, 2026-12-17).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     procps \
+    && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python production dependencies
