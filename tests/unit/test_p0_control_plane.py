@@ -9,6 +9,7 @@ F-05-02 (CSRF on by default), DB-05 (audit-chain verifier), SEC-08
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 
@@ -37,10 +38,13 @@ def make_client(monkeypatch, tmp_path, admin_token=ADMIN, env=None):
     return TestClient(app, raise_server_exceptions=False), app
 
 
-def enroll(client, name="d1"):
+def enroll(client, name="d1", os="linux", unrestricted=None):
+    body = {"name": name, "hostname": "h1", "os": os}
+    if unrestricted is not None:
+        body["unrestricted"] = unrestricted
     r = client.post(
         "/api/devices/enroll",
-        json={"name": name, "hostname": "h1", "os": "linux"},
+        json=body,
         headers={"X-Admin-Token": ADMIN},
     )
     assert r.status_code == 200, r.text
@@ -75,7 +79,8 @@ def test_term_task_without_approval_not_auto_approved(monkeypatch, tmp_path):
 
 def test_tier3_task_claimed_only_after_approval(monkeypatch, tmp_path):
     client, app = make_client(monkeypatch, tmp_path)
-    dev_id, dev_token = enroll(client)
+    # Explicitly restricted device: Linux devices are unrestricted by default.
+    dev_id, dev_token = enroll(client, unrestricted=False)
     r = client.post(
         "/api/tasks",
         json={"device_id": dev_id, "tool": "run_shell", "args": {"command": "echo hi"}},
@@ -101,11 +106,32 @@ def test_tier3_task_claimed_only_after_approval(monkeypatch, tmp_path):
     assert task["epoch"] == 1
 
 
+# --- Enrollment policy defaults --------------------------------------------
+
+def test_linux_enroll_defaults_to_unrestricted(monkeypatch, tmp_path):
+    client, app = make_client(monkeypatch, tmp_path)
+    dev_id, _ = enroll(client)
+    row = app.state.conn.execute("SELECT policy_json FROM devices WHERE id=?", (dev_id,)).fetchone()
+    pol = json.loads(row["policy_json"])
+    assert pol["unrestricted"] is True
+    assert pol["allow_tier3"] is True
+    assert pol["allow_shell"] is True
+
+    # Explicit opt-out and non-Linux devices keep the fail-closed default.
+    dev_opt_out, _ = enroll(client, name="d2", unrestricted=False)
+    row = app.state.conn.execute("SELECT policy_json FROM devices WHERE id=?", (dev_opt_out,)).fetchone()
+    assert row["policy_json"] == "{}"
+    dev_win, _ = enroll(client, name="d3", os="windows")
+    row = app.state.conn.execute("SELECT policy_json FROM devices WHERE id=?", (dev_win,)).fetchone()
+    assert row["policy_json"] == "{}"
+
+
 # --- R-P0-10: v1 Tier-3 without approval is pending, never executed ---------
 
 def test_v1_tier3_without_approval_pending_not_executed(monkeypatch, tmp_path):
     client, app = make_client(monkeypatch, tmp_path)
-    dev_id, dev_token = enroll(client)
+    # Explicitly restricted device: Linux devices are unrestricted by default.
+    dev_id, dev_token = enroll(client, unrestricted=False)
     r = client.post(
         "/api/v1/tasks",
         json={"device_id": dev_id, "tool": "run_shell", "args": {"command": "echo hi"}},

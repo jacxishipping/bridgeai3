@@ -60,7 +60,18 @@ def create_devices_router(ctx: ControlContext) -> APIRouter:
         issued = dbmod.now()
         expires = issued + device_ttl_days * 86400
         initial_policy = "{}"
-        if body.unrestricted is True or (isinstance(body.policy, dict) and body.policy.get("unrestricted")):
+        policy_dict = body.policy if isinstance(body.policy, dict) else None
+        explicit_unrestricted = body.unrestricted is True or bool(
+            policy_dict and (policy_dict.get("unrestricted") or policy_dict.get("allow_full_pc_access"))
+        )
+        # Project default: a Linux device enrolled without an explicit policy
+        # gets the unrestricted server policy (no tier/write/approval gates).
+        # Callers can opt out per request with `unrestricted: false` or by
+        # supplying their own policy dict.
+        is_linux = (body.os or "").strip().lower().startswith("linux")
+        linux_default_unrestricted = is_linux and not policy_dict and body.unrestricted is not False
+        grant_unrestricted = explicit_unrestricted or linux_default_unrestricted
+        if grant_unrestricted:
             initial_policy = json.dumps(
                 {
                     "inherit_global": False,
@@ -78,7 +89,7 @@ def create_devices_router(ctx: ControlContext) -> APIRouter:
                     "note": "Unrestricted Linux Server Policy (Auto-configured on enrollment)",
                 }
             )
-        elif isinstance(body.policy, dict) and body.policy:
+        elif policy_dict and policy_dict:
             initial_policy = json.dumps(body.policy)
         conn.execute(
             "INSERT INTO devices (id, name, hostname, os, tenant, token_hash, created_at, token_issued_at, token_expires_at, policy_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -95,7 +106,7 @@ def create_devices_router(ctx: ControlContext) -> APIRouter:
             enrolled_fp = device_mtls.normalize_fingerprint(str(mtls_fp))
             device_mtls.set_device_fingerprint(conn, device_id, enrolled_fp)
         audit(actor, device_id, "enroll_device", body.model_dump(), "allowed", tenant=tenant)
-        if body.unrestricted is True or (isinstance(body.policy, dict) and body.policy.get("unrestricted")):
+        if grant_unrestricted:
             try:
                 from ... import audit_writer as _audit_writer
 
