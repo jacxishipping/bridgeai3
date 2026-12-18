@@ -13,6 +13,7 @@ export type NavSection =
   | "incidents"
   | "audit"
   | "connections"
+  | "mcpservers"
   | "settings";
 
 export type Density = "compact" | "normal";
@@ -769,6 +770,42 @@ export interface DeviceMemoryEpisode {
   resolution?: string;
   content: string;
   created_at: number;
+}
+
+export interface McpTemplate {
+  id: string;
+  name: string;
+  url: string;
+  description?: string;
+  category?: string;
+  requires_auth?: boolean;
+  auth_placeholder?: string;
+}
+
+export interface McpServerRecord {
+  id: string;
+  name: string;
+  url: string;
+  transport: string;
+  auth_type: string;
+  auth_header?: string;
+  enabled: boolean;
+  status: string;
+  tools: Array<{ name?: string; description?: string; inputSchema?: unknown }>;
+  tools_count: number;
+  headers?: Record<string, string>;
+  oauth_connected?: boolean;
+  token_masked?: string;
+  oauth_client_id?: string;
+  oauth_auth_url?: string;
+  oauth_token_url?: string;
+  oauth_scopes?: string;
+  oauth_secret_configured?: boolean;
+  oauth_has_refresh_token?: boolean;
+  last_checked_at?: number | null;
+  last_error?: string | null;
+  created_at?: number;
+  updated_at?: number;
 }
 
 export interface AgentRecord {

@@ -10,6 +10,7 @@ import {
   ListChecks,
   Menu,
   Monitor,
+  Plug,
   Radio,
   RefreshCw,
   Server,
@@ -65,6 +66,7 @@ import { TasksView } from "./views/TasksView";
 import { DesktopView } from "./views/DesktopView";
 import { WorkflowsView } from "./views/WorkflowsView";
 import { AgentsView } from "./views/AgentsView";
+import { McpServersView } from "./views/McpServersView";
 import { FleetOpsView } from "./views/FleetOpsView";
 import { SecurityView } from "./views/SecurityView";
 import { AuditLogsView } from "./views/AuditLogsView";
@@ -89,6 +91,7 @@ const NAV_ITEMS: Array<{
   { group: "Governance", id: "incidents", label: "Incidents", icon: AlertTriangle },
   { group: "Governance", id: "audit", label: "Audit & Logs", icon: FileSearch },
   { group: "Platform", id: "connections", label: "Connections & MCP", icon: Cable },
+  { group: "Platform", id: "mcpservers", label: "MCP Servers", icon: Plug },
   { group: "Platform", id: "settings", label: "Admin & Settings", icon: Settings },
 ];
 
@@ -747,6 +750,8 @@ export default function App() {
             />
           ) : section === "connections" ? (
             <ConnectionsView api={api} onToast={showToast} />
+          ) : section === "mcpservers" ? (
+            <McpServersView api={api} density={density} onToast={showToast} />
           ) : (
             <SettingsView
               api={api}

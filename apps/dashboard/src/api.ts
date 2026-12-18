@@ -3,6 +3,8 @@ import type {
   AgentMemoryChunk,
   AgentRecord,
   AgentRunRecord,
+  McpServerRecord,
+  McpTemplate,
   A11ySnapshotResponse,
   AlertConfigState,
   AlertDelivery,
@@ -609,6 +611,71 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify({ from_failed_step: true }),
     });
+  }
+
+  // MCP servers (Model Context Protocol endpoints the agents can use)
+  async listMcpTemplates(): Promise<McpTemplate[]> {
+    const res = await this.request<{ ok: boolean; templates: McpTemplate[] }>("/api/mcp/templates");
+    return res.templates || [];
+  }
+
+  async listMcpServers(tenant?: string): Promise<McpServerRecord[]> {
+    const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
+    const res = await this.request<{ ok: boolean; servers: McpServerRecord[] }>(`/api/mcp/servers${q}`);
+    return res.servers || [];
+  }
+
+  async createMcpServer(payload: {
+    name: string;
+    url: string;
+    transport?: string;
+    auth_type?: string;
+    auth_header?: string;
+    auth_token?: string;
+    oauth_client_id?: string;
+    oauth_client_secret?: string;
+    oauth_auth_url?: string;
+    oauth_token_url?: string;
+    oauth_scopes?: string;
+    headers?: Record<string, string>;
+    enabled?: boolean;
+  }): Promise<McpServerRecord> {
+    const res = await this.request<{ ok: boolean; server: McpServerRecord }>("/api/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.server;
+  }
+
+  async updateMcpServer(serverId: string, patch: Record<string, unknown>): Promise<McpServerRecord> {
+    const res = await this.request<{ ok: boolean; server: McpServerRecord }>(
+      `/api/mcp/servers/${encodeURIComponent(serverId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+    return res.server;
+  }
+
+  async deleteMcpServer(serverId: string): Promise<void> {
+    await this.request(`/api/mcp/servers/${encodeURIComponent(serverId)}`, { method: "DELETE" });
+  }
+
+  async syncMcpServer(serverId: string): Promise<{ ok: boolean; message: string; tools_count: number }> {
+    return this.request(`/api/mcp/servers/${encodeURIComponent(serverId)}/sync`, { method: "POST" });
+  }
+
+  async executeMcpTool(serverId: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
+    return this.request(`/api/mcp/servers/${encodeURIComponent(serverId)}/execute`, {
+      method: "POST",
+      body: JSON.stringify({ tool, arguments: args }),
+    });
+  }
+
+  async discoverMcpOauth(url: string): Promise<Record<string, unknown>> {
+    return this.request("/api/mcp/oauth/discover", { method: "POST", body: JSON.stringify({ url }) });
+  }
+
+  async startMcpOauth(serverId: string): Promise<{ authorize_url: string; redirect_uri: string }> {
+    return this.request(`/api/mcp/servers/${encodeURIComponent(serverId)}/oauth/start`, { method: "POST" });
   }
 
   // Custom agents (autonomous agents with memory and tool access)
