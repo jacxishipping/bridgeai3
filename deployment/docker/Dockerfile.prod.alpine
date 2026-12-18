@@ -30,6 +30,8 @@ RUN apk add --no-cache curl ca-certificates procps
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 COPY migrations/ ./migrations/
+# Served at /install.sh by the control plane (health router).
+COPY magic-install.sh ./
 RUN pip install --no-cache-dir -e ".[prod,live-vision]"
 
 # Copy built dashboard assets from Stage 1

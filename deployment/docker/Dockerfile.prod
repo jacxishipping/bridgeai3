@@ -39,6 +39,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 COPY migrations/ ./migrations/
+# Served at /install.sh by the control plane (health router).
+COPY magic-install.sh ./
 
 # P-07 (Wave 7): the prod-only deps (gunicorn, psycopg[binary],
 # prometheus-client) live pinned in pyproject.toml [prod] — they used
