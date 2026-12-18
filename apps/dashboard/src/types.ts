@@ -14,6 +14,7 @@ export type NavSection =
   | "audit"
   | "connections"
   | "mcpservers"
+  | "platform"
   | "settings";
 
 export type Density = "compact" | "normal";

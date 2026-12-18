@@ -6,6 +6,7 @@ import {
   Cable,
   Command,
   FileSearch,
+  Gauge,
   GitBranch,
   ListChecks,
   Menu,
@@ -67,6 +68,7 @@ import { DesktopView } from "./views/DesktopView";
 import { WorkflowsView } from "./views/WorkflowsView";
 import { AgentsView } from "./views/AgentsView";
 import { McpServersView } from "./views/McpServersView";
+import { PlatformAdminView } from "./views/PlatformAdminView";
 import { FleetOpsView } from "./views/FleetOpsView";
 import { SecurityView } from "./views/SecurityView";
 import { AuditLogsView } from "./views/AuditLogsView";
@@ -92,6 +94,7 @@ const NAV_ITEMS: Array<{
   { group: "Governance", id: "audit", label: "Audit & Logs", icon: FileSearch },
   { group: "Platform", id: "connections", label: "Connections & MCP", icon: Cable },
   { group: "Platform", id: "mcpservers", label: "MCP Servers", icon: Plug },
+  { group: "Platform", id: "platform", label: "Platform Admin", icon: Gauge },
   { group: "Platform", id: "settings", label: "Admin & Settings", icon: Settings },
 ];
 
@@ -752,6 +755,8 @@ export default function App() {
             <ConnectionsView api={api} onToast={showToast} />
           ) : section === "mcpservers" ? (
             <McpServersView api={api} density={density} onToast={showToast} />
+          ) : section === "platform" ? (
+            <PlatformAdminView api={api} devices={devices} tenant={session.tenant} onToast={showToast} />
           ) : (
             <SettingsView
               api={api}

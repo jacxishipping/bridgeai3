@@ -678,6 +678,50 @@ export class ApiClient {
     return this.request(`/api/mcp/servers/${encodeURIComponent(serverId)}/oauth/start`, { method: "POST" });
   }
 
+  // Platform administration
+  async getFeatures(): Promise<{
+    features: Record<string, { enabled: boolean; env_var: string; description: string; adoption: Record<string, unknown> }>;
+  }> {
+    return this.request("/api/features");
+  }
+
+  async getMetricsSummary(): Promise<Record<string, unknown>> {
+    return this.request("/api/metrics/summary");
+  }
+
+  async getFleetVersion(): Promise<{ control_plane_version: string; git_commit: string; git_branch: string; system_time: number }> {
+    return this.request("/api/fleet/version");
+  }
+
+  async setDeviceMtlsFingerprint(
+    deviceId: string,
+    fingerprint: string,
+  ): Promise<{ ok: boolean; device_id: string; mtls_fingerprint: string }> {
+    return this.request(`/api/devices/${encodeURIComponent(deviceId)}/mtls-fingerprint`, {
+      method: "POST",
+      body: JSON.stringify({ fingerprint }),
+    });
+  }
+
+  async applyAuditRetention(days: number): Promise<{ retention_days: number; deleted_count: number }> {
+    return this.request(`/api/audit/retention?days=${days}`, { method: "POST" });
+  }
+
+  async getLiveActivity(limit = 50): Promise<Record<string, unknown>> {
+    return this.request(`/api/activity/live?limit=${limit}`);
+  }
+
+  async downloadBackup(filename: string): Promise<Blob> {
+    const res = await fetch(this.resolveUrl(`/api/admin/backups/${encodeURIComponent(filename)}`), {
+      headers: {
+        ...this.authHeaders(),
+        "X-Correlation-ID": `ui-dl-${Date.now().toString(36)}`,
+      },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  }
+
   // Custom agents (autonomous agents with memory and tool access)
   async listAgents(tenant?: string): Promise<AgentRecord[]> {
     const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
