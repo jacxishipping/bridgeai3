@@ -15,6 +15,7 @@ export type NavSection =
   | "connections"
   | "mcpservers"
   | "platform"
+  | "aiconsole"
   | "settings";
 
 export type Density = "compact" | "normal";

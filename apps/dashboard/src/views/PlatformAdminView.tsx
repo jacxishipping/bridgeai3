@@ -5,6 +5,7 @@ import {
   Download,
   Flag,
   Gauge,
+  GitBranch,
   HardDrive,
   KeyRound,
   RefreshCw,
@@ -70,6 +71,14 @@ export function PlatformAdminView({
   const [backups, setBackups] = useState<{ items: BackupItem[]; backend: string } | null>(null);
   const [version, setVersion] = useState<{ control_plane_version: string; git_commit: string; git_branch: string; system_time: number } | null>(null);
   const [activity, setActivity] = useState<Record<string, unknown> | null>(null);
+  const [curated, setCurated] = useState<Array<Record<string, unknown>> | null>(null);
+  const [timelineId, setTimelineId] = useState("");
+  const [timelineResult, setTimelineResult] = useState<string | null>(null);
+  const [timelineBusy, setTimelineBusy] = useState(false);
+  const [recoverRole, setRecoverRole] = useState("");
+  const [recoverDevice, setRecoverDevice] = useState("");
+  const [recoverResult, setRecoverResult] = useState<string | null>(null);
+  const [recoverBusy, setRecoverBusy] = useState(false);
 
   const [retentionDays, setRetentionDays] = useState(365);
   const [retentionResult, setRetentionResult] = useState<string | null>(null);
@@ -86,7 +95,7 @@ export function PlatformAdminView({
   const [snipBusy, setSnipBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const [f, m, u, s, b, v, a] = await Promise.allSettled([
+    const [f, m, u, s, b, v, a, c] = await Promise.allSettled([
       api.getFeatures(),
       api.getMetricsSummary(),
       api.getTenantUsage(tenant),
@@ -94,6 +103,7 @@ export function PlatformAdminView({
       api.listBackups(),
       api.getFleetVersion(),
       api.getLiveActivity(30),
+      api.listCuratedWorkflows(),
     ]);
     if (f.status === "fulfilled") setFeatures(f.value.features);
     if (m.status === "fulfilled") setMetrics(m.value);
@@ -108,6 +118,7 @@ export function PlatformAdminView({
     if (b.status === "fulfilled") setBackups(b.value);
     if (v.status === "fulfilled") setVersion(v.value);
     if (a.status === "fulfilled") setActivity(a.value);
+    setCurated(c.status === "fulfilled" ? c.value.templates : []);
   }, [api, tenant]);
 
   useEffect(() => {
@@ -201,6 +212,38 @@ export function PlatformAdminView({
       onToast(err instanceof Error ? err.message : "Could not set fingerprint");
     } finally {
       setMtlsBusy(false);
+    }
+  };
+
+  const loadTimeline = async () => {
+    if (!timelineId.trim()) return;
+    setTimelineBusy(true);
+    setTimelineResult(null);
+    try {
+      const res = await api.getWorkflowTimeline(timelineId.trim());
+      setTimelineResult(JSON.stringify(res, null, 2));
+    } catch (err) {
+      setTimelineResult(`Error: ${err instanceof Error ? err.message : "timeline failed"}`);
+    } finally {
+      setTimelineBusy(false);
+    }
+  };
+
+  const recover = async () => {
+    if (!recoverRole.trim()) {
+      onToast("Enter the role to recover (e.g. supervisor)");
+      return;
+    }
+    setRecoverBusy(true);
+    setRecoverResult(null);
+    try {
+      const res = await api.recoverSupervisor(recoverRole.trim(), recoverDevice || undefined);
+      setRecoverResult(JSON.stringify(res));
+      onToast("Supervisor recovery requested");
+    } catch (err) {
+      setRecoverResult(`Error: ${err instanceof Error ? err.message : "recovery failed"}`);
+    } finally {
+      setRecoverBusy(false);
     }
   };
 
@@ -416,6 +459,54 @@ export function PlatformAdminView({
               </Button>
             </div>
             {retentionResult && <span className="mono">{retentionResult}</span>}
+          </div>
+        </SurfaceCard>
+
+        {/* Workflows & supervisor */}
+        <SurfaceCard>
+          <h2 style={{ fontSize: 14, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+            <GitBranch size={15} /> Workflows & supervisor
+          </h2>
+          <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 10, fontSize: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <span style={{ color: "var(--text-muted)" }}>Curated read-only diagnostic templates</span>
+              {curated?.length === 0 && <span style={{ color: "var(--text-muted)" }}>None available (feature flag off).</span>}
+              {curated?.slice(0, 6).map((t, i) => (
+                <div key={String(t.id ?? i)} style={{ borderLeft: "2px solid var(--border-hair)", paddingLeft: 8 }}>
+                  <div style={{ fontWeight: 500 }}>{String(t.name ?? t.id ?? "template")}</div>
+                  <div style={{ color: "var(--text-muted)" }}>
+                    {String(t.description ?? "")}
+                    {Array.isArray(t.steps) ? ` · ${(t.steps as unknown[]).length} steps` : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input className="field mono" placeholder="Workflow ID for timeline" value={timelineId} onChange={(e) => setTimelineId(e.target.value)} style={{ flex: 1 }} />
+              <Button size="sm" disabled={timelineBusy} onClick={() => void loadTimeline()}>
+                Timeline
+              </Button>
+            </div>
+            {timelineResult && (
+              <pre className="mono" style={{ maxHeight: 180, overflow: "auto", fontSize: 10, border: "1px solid var(--border-hair)", borderRadius: 8, padding: 8 }}>
+                {timelineResult}
+              </pre>
+            )}
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input className="field mono" placeholder="Role (e.g. supervisor)" value={recoverRole} onChange={(e) => setRecoverRole(e.target.value)} style={{ flex: 1 }} />
+              <select className="field" value={recoverDevice} onChange={(e) => setRecoverDevice(e.target.value)} style={{ width: 160 }}>
+                <option value="">Any device</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              <Button size="sm" variant="danger" disabled={recoverBusy} onClick={() => void recover()}>
+                Recover
+              </Button>
+            </div>
+            {recoverResult && <span className="mono">{recoverResult}</span>}
           </div>
         </SurfaceCard>
 

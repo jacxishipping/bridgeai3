@@ -685,6 +685,38 @@ export class ApiClient {
     return this.request("/api/features");
   }
 
+  async getAiSettings(): Promise<{
+    provider: string;
+    model: string;
+    keys_configured: Record<string, boolean>;
+    masked_keys: Record<string, string>;
+    custom_base_url: string;
+    custom_model: string;
+    is_connected: boolean;
+  }> {
+    return this.request("/api/settings/ai");
+  }
+
+  async updateAiSettings(payload: {
+    provider: string;
+    model?: string;
+    api_key?: string;
+    base_url?: string;
+    test_connection?: boolean;
+    clear?: boolean;
+  }): Promise<Record<string, unknown>> {
+    return this.request("/api/settings/ai", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  async aiChat(payload: {
+    messages: Array<{ role: string; content: string }>;
+    provider?: string;
+    model?: string;
+    device?: string;
+  }): Promise<{ message?: { role: string; content: string }; steps?: unknown[]; provider?: string; model?: string }> {
+    return this.request("/api/ai/chat", { method: "POST", body: JSON.stringify(payload) });
+  }
+
   async getMetricsSummary(): Promise<Record<string, unknown>> {
     return this.request("/api/metrics/summary");
   }
@@ -709,6 +741,21 @@ export class ApiClient {
 
   async getLiveActivity(limit = 50): Promise<Record<string, unknown>> {
     return this.request(`/api/activity/live?limit=${limit}`);
+  }
+
+  async listCuratedWorkflows(): Promise<{ templates: Array<Record<string, unknown>>; count: number }> {
+    return this.request("/api/workflows/curated");
+  }
+
+  async getWorkflowTimeline(workflowId: string): Promise<Record<string, unknown>> {
+    return this.request(`/api/workflows/${encodeURIComponent(workflowId)}/timeline`);
+  }
+
+  async recoverSupervisor(role: string, deviceId?: string): Promise<Record<string, unknown>> {
+    return this.request("/api/supervisor/recover", {
+      method: "POST",
+      body: JSON.stringify({ role, device_id: deviceId || null }),
+    });
   }
 
   async downloadBackup(filename: string): Promise<Blob> {

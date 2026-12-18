@@ -69,6 +69,7 @@ import { WorkflowsView } from "./views/WorkflowsView";
 import { AgentsView } from "./views/AgentsView";
 import { McpServersView } from "./views/McpServersView";
 import { PlatformAdminView } from "./views/PlatformAdminView";
+import { AiConsoleView } from "./views/AiConsoleView";
 import { FleetOpsView } from "./views/FleetOpsView";
 import { SecurityView } from "./views/SecurityView";
 import { AuditLogsView } from "./views/AuditLogsView";
@@ -95,6 +96,7 @@ const NAV_ITEMS: Array<{
   { group: "Platform", id: "connections", label: "Connections & MCP", icon: Cable },
   { group: "Platform", id: "mcpservers", label: "MCP Servers", icon: Plug },
   { group: "Platform", id: "platform", label: "Platform Admin", icon: Gauge },
+  { group: "Platform", id: "aiconsole", label: "AI Console", icon: Bot },
   { group: "Platform", id: "settings", label: "Admin & Settings", icon: Settings },
 ];
 
@@ -757,6 +759,8 @@ export default function App() {
             <McpServersView api={api} density={density} onToast={showToast} />
           ) : section === "platform" ? (
             <PlatformAdminView api={api} devices={devices} tenant={session.tenant} onToast={showToast} />
+          ) : section === "aiconsole" ? (
+            <AiConsoleView api={api} onToast={showToast} />
           ) : (
             <SettingsView
               api={api}
