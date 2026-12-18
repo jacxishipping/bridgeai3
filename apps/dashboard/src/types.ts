@@ -7,6 +7,7 @@ export type NavSection =
   | "terminal"
   | "tasks"
   | "workflows"
+  | "agents"
   | "fleetops"
   | "security"
   | "incidents"
@@ -768,6 +769,54 @@ export interface DeviceMemoryEpisode {
   resolution?: string;
   content: string;
   created_at: number;
+}
+
+export interface AgentRecord {
+  id: string;
+  name: string;
+  instruction: string;
+  tenant?: string;
+  provider: string;
+  model: string | null;
+  base_url: string | null;
+  device_ids: string[];
+  devices: Array<{ id: string; name: string; hostname?: string; os?: string; status?: string }>;
+  interval_seconds: number;
+  enabled: boolean;
+  status: string;
+  next_run_at: number;
+  run_count: number;
+  consecutive_failures: number;
+  last_run_at: number | null;
+  last_result: string | null;
+  memory: string | null;
+  allowed_tools: string[];
+  mcp_server_ids: string[];
+  mcp_servers?: Array<{ id: string; name: string; url?: string; transport?: string; status?: string; tools_count?: number; enabled?: boolean }>;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AgentRunRecord {
+  id: string;
+  agent_id: string;
+  tenant?: string;
+  status: string;
+  started_at: number;
+  finished_at?: number | null;
+  duration_ms?: number | null;
+  response?: string | null;
+  error?: string | null;
+  steps?: unknown[];
+}
+
+export interface AgentMemoryChunk {
+  id?: string;
+  agent_id?: string;
+  content: string;
+  project?: string | null;
+  task?: string | null;
+  created_at?: number;
 }
 
 export interface TenantUsageSummary {

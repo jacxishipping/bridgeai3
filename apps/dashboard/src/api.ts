@@ -1,5 +1,8 @@
 import type {
   A11yActPayload,
+  AgentMemoryChunk,
+  AgentRecord,
+  AgentRunRecord,
   A11ySnapshotResponse,
   AlertConfigState,
   AlertDelivery,
@@ -605,6 +608,107 @@ export class ApiClient {
     return this.request(`/api/workflows/${encodeURIComponent(workflowId)}/retry`, {
       method: "POST",
       body: JSON.stringify({ from_failed_step: true }),
+    });
+  }
+
+  // Custom agents (autonomous agents with memory and tool access)
+  async listAgents(tenant?: string): Promise<AgentRecord[]> {
+    const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
+    const res = await this.request<{ ok: boolean; agents: AgentRecord[] }>(`/api/agents${q}`);
+    return res.agents || [];
+  }
+
+  async createAgent(payload: {
+    name: string;
+    instruction: string;
+    provider?: string;
+    model?: string | null;
+    base_url?: string | null;
+    device_ids?: string[];
+    interval_seconds?: number;
+    enabled?: boolean;
+    allowed_tools?: string[];
+    mcp_server_ids?: string[];
+  }): Promise<AgentRecord> {
+    const res = await this.request<{ ok: boolean; agent: AgentRecord }>("/api/agents", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.agent;
+  }
+
+  async updateAgent(
+    agentId: string,
+    patch: Partial<{
+      name: string;
+      instruction: string;
+      provider: string;
+      model: string | null;
+      base_url: string | null;
+      device_ids: string[];
+      interval_seconds: number;
+      enabled: boolean;
+      memory: string;
+      allowed_tools: string[];
+      mcp_server_ids: string[];
+    }>,
+  ): Promise<AgentRecord> {
+    const res = await this.request<{ ok: boolean; agent: AgentRecord }>(
+      `/api/agents/${encodeURIComponent(agentId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+    return res.agent;
+  }
+
+  async deleteAgent(agentId: string): Promise<void> {
+    await this.request(`/api/agents/${encodeURIComponent(agentId)}`, { method: "DELETE" });
+  }
+
+  async runAgent(agentId: string): Promise<{ agent_id: string; status: string }> {
+    return this.request(`/api/agents/${encodeURIComponent(agentId)}/run`, { method: "POST" });
+  }
+
+  async listAgentRuns(agentId: string, limit = 20): Promise<AgentRunRecord[]> {
+    const res = await this.request<{ ok: boolean; runs: AgentRunRecord[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/runs?limit=${limit}`,
+    );
+    return res.runs || [];
+  }
+
+  async listAgentMemory(agentId: string, params?: { project?: string; task?: string; limit?: number }): Promise<AgentMemoryChunk[]> {
+    const q = new URLSearchParams();
+    if (params?.project) q.set("project", params.project);
+    if (params?.task) q.set("task", params.task);
+    q.set("limit", String(params?.limit ?? 50));
+    const res = await this.request<{ ok: boolean; chunks: AgentMemoryChunk[] }>(
+      `/api/agents/${encodeURIComponent(agentId)}/memory/chunks?${q.toString()}`,
+    );
+    return res.chunks || [];
+  }
+
+  async addAgentMemory(
+    agentId: string,
+    payload: { content: string; project?: string; task?: string },
+  ): Promise<AgentMemoryChunk> {
+    const res = await this.request<{ ok: boolean; chunk: AgentMemoryChunk }>(
+      `/api/agents/${encodeURIComponent(agentId)}/memory/chunks`,
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+    return res.chunk;
+  }
+
+  async clearAgentMemory(agentId: string, params?: { project?: string; task?: string }): Promise<unknown> {
+    const q = new URLSearchParams();
+    if (params?.project) q.set("project", params.project);
+    if (params?.task) q.set("task", params.task);
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return this.request(`/api/agents/${encodeURIComponent(agentId)}/memory/chunks${suffix}`, { method: "DELETE" });
+  }
+
+  async askAgent(agentId: string, prompt: string): Promise<{ run_id: string; response?: string; steps?: unknown[] }> {
+    return this.request(`/api/agents/${encodeURIComponent(agentId)}/ask`, {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
     });
   }
 

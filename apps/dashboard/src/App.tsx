@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Bot,
   Cable,
   Command,
   FileSearch,
@@ -63,6 +64,7 @@ import { TerminalView } from "./views/TerminalView";
 import { TasksView } from "./views/TasksView";
 import { DesktopView } from "./views/DesktopView";
 import { WorkflowsView } from "./views/WorkflowsView";
+import { AgentsView } from "./views/AgentsView";
 import { FleetOpsView } from "./views/FleetOpsView";
 import { SecurityView } from "./views/SecurityView";
 import { AuditLogsView } from "./views/AuditLogsView";
@@ -81,6 +83,7 @@ const NAV_ITEMS: Array<{
   { group: "Core", id: "desktop", label: "Live Desktop", icon: Monitor },
   { group: "Automation", id: "tasks", label: "Task Explorer", icon: ListChecks },
   { group: "Automation", id: "workflows", label: "Workflows & Agents", icon: GitBranch },
+  { group: "Automation", id: "agents", label: "Agents", icon: Bot },
   { group: "Automation", id: "fleetops", label: "Fleet Ops & Cron", icon: Radio },
   { group: "Governance", id: "security", label: "Security & Policy", icon: Shield },
   { group: "Governance", id: "incidents", label: "Incidents", icon: AlertTriangle },
@@ -705,6 +708,8 @@ export default function App() {
             />
           ) : section === "workflows" ? (
             <WorkflowsView api={api} devices={devices} onToast={showToast} />
+          ) : section === "agents" ? (
+            <AgentsView api={api} devices={devices} density={density} onToast={showToast} />
           ) : section === "fleetops" ? (
             <FleetOpsView api={api} devices={devices} onToast={showToast} />
           ) : section === "security" ? (
