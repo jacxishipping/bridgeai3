@@ -41,6 +41,9 @@ COPY src/ ./src/
 COPY migrations/ ./migrations/
 # Served at /install.sh by the control plane (health router).
 COPY magic-install.sh ./
+# Embedded OAuth/MCP gateway (combined app) imports deployment/oauth/gateway.py
+# relative to the repo root, so it must be in the image.
+COPY deployment/oauth ./deployment/oauth
 
 # P-07 (Wave 7): the prod-only deps (gunicorn, psycopg[binary],
 # prometheus-client) live pinned in pyproject.toml [prod] — they used
@@ -85,5 +88,5 @@ CMD ["gunicorn", \
      "-b", "0.0.0.0:8000", \
      "--access-logfile", "-", \
      "--error-logfile", "-", \
-     "ai_bridge.control.app:create_app()"]
+     "ai_bridge.control.combined:create_combined_app()"]
 
