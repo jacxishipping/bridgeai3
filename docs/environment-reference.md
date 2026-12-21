@@ -3,7 +3,7 @@
 > Generated from `src/ai_bridge/` and `agents/` by `scripts/generate_env_reference.py`.
 > Run `python scripts/generate_env_reference.py` after adding or removing configuration variables.
 
-Total documented variables: **154**
+Total documented variables: **155**
 
 ## Control plane & runtime
 
@@ -71,6 +71,7 @@ Total documented variables: **154**
 | `AI_BRIDGE_TRANSFERS_DIR` | — | `src/ai_bridge/tools/transfers.py` |
 | `AI_BRIDGE_URL` | — | `src/ai_bridge/client.py` |
 | `AI_BRIDGE_WEBHOOK_URL` | `''` | `src/ai_bridge/control/app.py` |
+| `AI_BRIDGE_WORKFLOW_MAX_PARALLEL` | `''` | `src/ai_bridge/control/workflow_runtime.py` |
 | `AI_BRIDGE_WORKSPACE` | — | `src/ai_bridge/config.py`, `src/ai_bridge/execution.py` |
 | `AI_BRIDGE_WORM_SIEM_HMAC_SECRET` | — | `src/ai_bridge/control/worm_siem.py` |
 | `AI_BRIDGE_WORM_SIEM_REQUIRED` | `''` | `src/ai_bridge/control/worm_siem.py` |

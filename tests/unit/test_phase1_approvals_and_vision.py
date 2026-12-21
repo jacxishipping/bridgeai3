@@ -58,9 +58,18 @@ def test_quick_mobile_approval_lifecycle(tmp_path):
     appr = client.get("/api/approvals", headers={"X-Admin-Token": admin_token}).json()
     assert appr[0]["status"] == "pending"
 
-    # 4. Valid Quick Approve -> 200 OK HTML
+    # 4. A valid GET only renders a confirmation page; it cannot decide the approval.
     valid_sig = make_quick_sig(admin_token, approval_id, "approved")
-    ok_resp = client.get(f"/api/approvals/quick/{approval_id}?decision=approved&sig={valid_sig}")
+    preview = client.get(f"/api/approvals/quick/{approval_id}?decision=approved&sig={valid_sig}")
+    assert preview.status_code == 200
+    assert "Review this action" in preview.text
+    assert "Confirm approve" in preview.text
+    assert task_id in preview.text
+    assert client.get("/api/approvals", headers={"X-Admin-Token": admin_token}).json()[0]["status"] == "pending"
+    assert client.get(f"/api/tasks/{task_id}", headers={"X-Admin-Token": admin_token}).json()["status"] == "needs_approval"
+
+    # Only the explicit POST submission decides and queues the operation.
+    ok_resp = client.post(f"/api/approvals/quick/{approval_id}?decision=approved&sig={valid_sig}")
     assert ok_resp.status_code == 200
     assert "OPERATION APPROVED" in ok_resp.text
     assert "Execution Authorized" in ok_resp.text
@@ -75,7 +84,7 @@ def test_quick_mobile_approval_lifecycle(tmp_path):
     assert task_after["status"] == "queued"
 
     # 5. Subsequent click -> 200 OK HTML with "Already Decided"
-    repeat_resp = client.get(f"/api/approvals/quick/{approval_id}?decision=approved&sig={valid_sig}")
+    repeat_resp = client.post(f"/api/approvals/quick/{approval_id}?decision=approved&sig={valid_sig}")
     assert repeat_resp.status_code == 200
     assert "Request Already Decided" in repeat_resp.text
 
@@ -104,7 +113,11 @@ def test_quick_mobile_approval_deny_lifecycle(tmp_path):
 
     # Quick Deny
     deny_sig = make_quick_sig(admin_token, approval_id, "denied")
-    deny_resp = client.get(f"/api/approvals/quick/{approval_id}?decision=denied&sig={deny_sig}")
+    deny_preview = client.get(f"/api/approvals/quick/{approval_id}?decision=denied&sig={deny_sig}")
+    assert deny_preview.status_code == 200
+    assert "Confirm deny" in deny_preview.text
+    assert client.get("/api/approvals", headers={"X-Admin-Token": admin_token}).json()[0]["status"] == "pending"
+    deny_resp = client.post(f"/api/approvals/quick/{approval_id}?decision=denied&sig={deny_sig}")
     assert deny_resp.status_code == 200
     assert "OPERATION DENIED" in deny_resp.text
     assert "Execution Blocked" in deny_resp.text

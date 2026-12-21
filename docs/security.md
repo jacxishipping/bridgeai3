@@ -55,11 +55,14 @@ Set these via the host environment or Render env groups — never commit them to
 | `AI_BRIDGE_ALLOW_UNSAFE_BROWSER` | Explicit ack when Chromium sandbox is disabled in production |
 | `AI_BRIDGE_OIDC_*` | Enables in-tree OIDC login (`/api/auth/oidc/*`) when provider env is set |
 | `AI_BRIDGE_SECRETS_BACKEND` | `env` (default), `vault`, or `aws_sm` via `control/secrets_backend.py` |
+| `AI_BRIDGE_SETTINGS_SECRET_KEY` | Fernet key for encrypted webhook credentials saved through dashboard settings |
 | `AI_BRIDGE_DEVICE_MTLS` | Plane-side device cert fingerprint gate on agent claim |
 | `AI_BRIDGE_WORM_SIEM_URL` | External append-only audit sink (optional `AI_BRIDGE_WORM_SIEM_REQUIRED=1`) |
 | `AI_BRIDGE_BROWSER_NETNS` / `AI_BRIDGE_BROWSER_GVISOR` | Linux bwrap/unshare or runsc Chromium wrappers |
 | `AI_BRIDGE_REQUIRE_REDIS` / `AI_BRIDGE_MULTI_HOST` | Fail readiness unless rate-limit backend is Redis |
 | `AI_BRIDGE_ALLOW_LEGACY_WEBRTC` | Re-enable deprecated device WebRTC create route in production (410 otherwise) |
+
+Webhook URLs and alert-channel tokens saved through the dashboard are encrypted at rest. Keep `AI_BRIDGE_SETTINGS_SECRET_KEY` stable and backed up; losing it makes those values unreadable. Legacy plaintext values are migrated when the key is available and are not used until they can be encrypted.
 
 Logs and audit entries pass through `security.redact()`; device tokens are stripped from structured JSON logs. Playwright uses an isolated profile under `{workspace}/.ai-bridge/browser-profiles/` unless `AI_BRIDGE_ALLOW_BROWSER_NO_SANDBOX=1` (Docker/CI only). TLS for the control plane terminates at the reverse proxy. Plane-side device mTLS: code present, end-to-end verification pending — the fingerprint gate (`AI_BRIDGE_DEVICE_MTLS=1`, `control/device_mtls.py`) takes the fingerprint from reverse-proxy headers, so enforcement depends on TLS termination at the proxy.
 

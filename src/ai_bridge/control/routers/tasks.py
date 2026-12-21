@@ -8,10 +8,12 @@ unchanged (see tests/unit/test_architecture_phase4_routers.py).
 from __future__ import annotations
 
 import asyncio
+import html
 import hmac
 import json
 import threading
 import time
+from urllib.parse import quote
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
@@ -469,6 +471,101 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
         return {"approval_id": approval_id, "status": "denied", "feedback": feedback, "decided_by": actor, "decided_at": now}
 
     @router.get("/api/approvals/quick/{approval_id}", response_class=HTMLResponse)
+    def quick_approval_preview(approval_id: str, decision: str = "approved", sig: str = "", request: Request = None):
+        _rate_limit(f"quick_approval:{approval_id}", limit=10, window=60, conn=conn)
+        if request and request.client:
+            _rate_limit(f"quick_approval_ip:{request.client.host}", limit=30, window=60, conn=conn)
+        decision = (decision or "").strip().lower()
+        if decision not in {"approved", "denied"}:
+            return HTMLResponse(
+                content=_render_quick_decision_html(
+                    title="Invalid Request",
+                    badge_class="denied",
+                    badge_icon="❌",
+                    badge_text="INVALID DECISION",
+                    heading="Invalid Action",
+                    message="Decision parameter must be either 'approved' or 'denied'.",
+                ),
+                status_code=400,
+            )
+        expected_sig = make_quick_sig(token, approval_id, decision)
+        if not sig or not hmac.compare_digest(sig.strip(), expected_sig):
+            return HTMLResponse(
+                content=_render_quick_decision_html(
+                    title="Verification Failed",
+                    badge_class="denied",
+                    badge_icon="🛡️",
+                    badge_text="ACCESS DENIED",
+                    heading="Signature Verification Failed",
+                    message="The HMAC signature for this quick approval action is invalid or has expired. Please sign into the dashboard to review and authorize.",
+                ),
+                status_code=403,
+            )
+        row = conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        if row is None:
+            return HTMLResponse(
+                content=_render_quick_decision_html(
+                    title="Not Found",
+                    badge_class="info",
+                    badge_icon="❓",
+                    badge_text="NOT FOUND",
+                    heading="Approval Request Not Found",
+                    message="This approval request was not found or may have already been cleared.",
+                ),
+                status_code=404,
+            )
+
+        task = conn.execute("SELECT * FROM tasks WHERE id=?", (row["task_id"],)).fetchone() if row["task_id"] else None
+        dev_name = "Workstation"
+        tool_name = row["tool"] or "Operation"
+        tier_num = "3"
+        if task:
+            dev_row = conn.execute("SELECT name FROM devices WHERE id=?", (task["device_id"],)).fetchone()
+            if dev_row:
+                dev_name = dev_row["name"]
+            tool_name = task["tool"]
+            tier_num = str(task["tier"])
+        now = dbmod.now()
+        if row["status"] != "pending":
+            return HTMLResponse(
+                content=_render_quick_decision_html(
+                    title="Already Decided",
+                    badge_class="info",
+                    badge_icon="ℹ️",
+                    badge_text=f"ALREADY {html.escape(str(row['status']).upper())}",
+                    heading="Request Already Decided",
+                    message="This approval request has already been decided. No action was taken by opening this link.",
+                    details={"Tool": html.escape(f"{tool_name} (Tier {tier_num})"), "Device": html.escape(str(dev_name)), "Task ID": html.escape(str(row["task_id"] or "N/A")), "Approval ID": html.escape(approval_id)},
+                ),
+                status_code=200,
+                headers={"Cache-Control": "no-store"},
+            )
+        if row["expires_at"] is not None and row["expires_at"] <= now:
+            return HTMLResponse(
+                content=_render_quick_decision_html(
+                    title="Expired Request",
+                    badge_class="denied",
+                    badge_icon="⏰",
+                    badge_text="EXPIRED",
+                    heading="Approval Expired",
+                    message="This approval request has expired. No decision was made by opening this link.",
+                    details={"Tool": html.escape(f"{tool_name} (Tier {tier_num})"), "Device": html.escape(str(dev_name)), "Task ID": html.escape(str(row["task_id"] or "N/A")), "Approval ID": html.escape(approval_id)},
+                ),
+                status_code=410,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        post_url = f"/api/approvals/quick/{quote(approval_id, safe='')}?decision={quote(decision)}&sig={quote(sig.strip())}"
+        action = "approve" if decision == "approved" else "deny"
+        button_class = "approve" if decision == "approved" else "deny"
+        page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm {action} • AI Bridge</title>
+<style>body{{font:16px system-ui,sans-serif;background:#0f141c;color:#f3f6fa;min-height:100vh;display:grid;place-items:center;margin:0;padding:20px}}main{{max-width:520px;background:#1a222e;border:1px solid #ffffff20;border-radius:16px;padding:28px}}h1{{font-size:24px;margin:0 0 12px}}p{{line-height:1.5;color:#cbd5e1}}dl{{display:grid;grid-template-columns:110px 1fr;gap:10px;margin:22px 0}}dt{{color:#94a3b8}}dd{{margin:0;overflow-wrap:anywhere}}button{{width:100%;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:700;color:white;cursor:pointer}}button.approve{{background:#107c41}}button.deny{{background:#b42318}}.hint{{font-size:13px;margin-top:16px}}</style></head><body><main>
+<h1>Review this action</h1><p>Opening this link does not decide the request. Confirm below to {action} the queued operation.</p>
+<dl><dt>Tool</dt><dd>{html.escape(str(tool_name))} (Tier {html.escape(str(tier_num))})</dd><dt>Device</dt><dd>{html.escape(str(dev_name))}</dd><dt>Task ID</dt><dd>{html.escape(str(row['task_id'] or 'N/A'))}</dd><dt>Approval ID</dt><dd>{html.escape(approval_id)}</dd></dl>
+<form method="post" action="{html.escape(post_url, quote=True)}"><button class="{button_class}" type="submit">Confirm {action}</button></form><p class="hint">Only pressing this button submits the decision.</p></main></body></html>"""
+        return HTMLResponse(content=page, status_code=200, headers={"Cache-Control": "no-store"})
+
+    @router.post("/api/approvals/quick/{approval_id}", response_class=HTMLResponse)
     def quick_approval(approval_id: str, decision: str = "approved", sig: str = "", request: Request = None):
         _rate_limit(f"quick_approval:{approval_id}", limit=10, window=60, conn=conn)
         if request and request.client:

@@ -936,14 +936,28 @@ def _ensure_audit_hash_columns(conn: Any) -> None:
                         conn.rollback()
 
 
-def _audit_payload(prev_hash: str, ts: float, actor: Any, device_id: Any,
-                   tool: Any, args_json: str, decision: Any) -> str:
-    """Hash payload for the current (DB-05) audit scheme.
+def _audit_payload(prev_hash: str, ts: float, tenant: Any, actor: Any,
+                   device_id: Any, tool: Any, args_json: str, decision: Any,
+                   result: Any, trace_id: Any) -> str:
+    """Hash all current audit content and security-relevant metadata.
 
+    The version tag and JSON array provide unambiguous field boundaries.
     Deliberately computed WITHOUT the row id so the complete row — including
     ``entry_hash`` — can be inserted in a single statement inside one
     transaction, with no post-insert UPDATE.
     """
+    return "audit-v2|" + json.dumps(
+        [prev_hash, ts, tenant, actor, device_id, tool, args_json, decision, result, trace_id],
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def _audit_payload_legacy_current(prev_hash: str, ts: float, actor: Any,
+                                  device_id: Any, tool: Any, args_json: str,
+                                  decision: Any) -> str:
+    """Hash payload for the prior DB-05 scheme (no row id or metadata)."""
     return f"{prev_hash}|{ts}|{actor}|{device_id}|{tool}|{args_json}|{decision}"
 
 
@@ -976,18 +990,19 @@ def _row_get(row: Any, name: str, index: int) -> Any:
 def verify_audit_chain(conn: Any) -> dict[str, Any]:
     """Verify the audit hash chain in ``id`` order, recomputing every hash.
 
-    Rows written by the pre-DB-05 scheme (payload included the row id) are
-    recognised as ``legacy`` and counted, not reported as broken. A row whose
-    ``prev_hash`` does not match the previous row's ``entry_hash``, whose
-    ``entry_hash`` is missing, or whose hash matches neither scheme is the
-    first break: verification stops there.
+    Rows written by either historical scheme are recognised as ``legacy``
+    and counted, not reported as broken. A row whose ``prev_hash`` does not
+    match the previous row's ``entry_hash``, whose ``entry_hash`` is missing,
+    or whose hash matches none of the supported schemes is the first break:
+    verification stops there.
 
     Returns ``{"ok": bool, "checked": int, "broken_at": int | None,
     "legacy_rows": int}`` where ``checked`` is the number of rows examined
     (up to and including the broken row, or all rows when intact).
     """
     rows = conn.execute(
-        "SELECT id, ts, actor, device_id, tool, args_json, decision, prev_hash, entry_hash "
+        "SELECT id, ts, tenant, actor, device_id, tool, args_json, decision, result, "
+        "trace_id, prev_hash, entry_hash "
         "FROM audit ORDER BY id ASC"
     ).fetchall()
     expected_prev = "0" * 64
@@ -997,27 +1012,44 @@ def verify_audit_chain(conn: Any) -> dict[str, Any]:
     for row in rows:
         row_id = _row_get(row, "id", 0)
         checked += 1
-        prev_hash = _row_get(row, "prev_hash", 7)
-        entry_hash = _row_get(row, "entry_hash", 8)
+        tenant = _row_get(row, "tenant", 2)
+        prev_hash = _row_get(row, "prev_hash", 10)
+        entry_hash = _row_get(row, "entry_hash", 11)
         ts = _row_get(row, "ts", 1)
-        actor = _row_get(row, "actor", 2)
-        device_id = _row_get(row, "device_id", 3)
-        tool = _row_get(row, "tool", 4)
-        args_json = _row_get(row, "args_json", 5)
-        decision = _row_get(row, "decision", 6)
+        actor = _row_get(row, "actor", 3)
+        device_id = _row_get(row, "device_id", 4)
+        tool = _row_get(row, "tool", 5)
+        args_json = _row_get(row, "args_json", 6)
+        decision = _row_get(row, "decision", 7)
+        result = _row_get(row, "result", 8)
+        trace_id = _row_get(row, "trace_id", 9)
         if prev_hash != expected_prev or not entry_hash:
             broken_at = row_id
             break
         new_hash = _audit_entry_hash(
-            _audit_payload(prev_hash, ts, actor, device_id, tool, args_json, decision)
+            _audit_payload(
+                prev_hash, ts, tenant, actor, device_id, tool, args_json,
+                decision, result, trace_id,
+            )
         )
         if entry_hash == new_hash:
             expected_prev = entry_hash
             continue
         legacy_hash = _audit_entry_hash(
-            _audit_payload_legacy(prev_hash, row_id, ts, actor, device_id, tool, args_json, decision)
+            _audit_payload_legacy_current(
+                prev_hash, ts, actor, device_id, tool, args_json, decision
+            )
         )
         if entry_hash == legacy_hash:
+            legacy_rows += 1
+            expected_prev = entry_hash
+            continue
+        row_id_legacy_hash = _audit_entry_hash(
+            _audit_payload_legacy(
+                prev_hash, row_id, ts, actor, device_id, tool, args_json, decision
+            )
+        )
+        if entry_hash == row_id_legacy_hash:
             legacy_rows += 1
             expected_prev = entry_hash
             continue
@@ -1062,7 +1094,10 @@ def audit(conn: Any, *, tenant: str, actor: str, device_id: str,
         except Exception:
             prev_hash = "0" * 64
         entry_hash = _audit_entry_hash(
-            _audit_payload(prev_hash, ts, actor, device_id, tool, args_json, decision)
+            _audit_payload(
+                prev_hash, ts, tenant, actor, device_id, tool, args_json,
+                decision, safe_result, resolved_trace,
+            )
         )
         try:
             cur = conn.execute(

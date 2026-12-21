@@ -295,12 +295,13 @@ def run_supervisor_handoff_enqueue(
     tenant: str,
     goal: str,
     profile: str = "code",
-    mode: str = "gated",
+    mode: str | None = None,
     custom_steps: list[dict[str, Any]] | None = None,
 ) -> dict:
-    """Enqueue a supervised handoff. Default mode=gated enqueues only the first step."""
+    """Enqueue a supervised handoff; generated independent DAGs default to fanout."""
     profile = (profile or "code").strip().lower()
-    mode = (mode or "gated").strip().lower()
+    generated_auto_dag = profile == "auto" and not (custom_steps and isinstance(custom_steps, list))
+    mode = (mode or ("fanout" if generated_auto_dag else "gated")).strip().lower()
     if mode not in {"gated", "fanout"}:
         raise ValueError("mode must be 'gated' or 'fanout'")
     if custom_steps and isinstance(custom_steps, list):
@@ -770,7 +771,7 @@ def dispatch_supervisor_enqueue_handoff(args: dict) -> dict:
     tenant = str(args.get("tenant") or "default")
     goal = str(args.get("goal") or "")
     profile = str(args.get("profile") or "code")
-    mode = str(args.get("mode") or "gated")
+    mode = str(args.get("mode") or "") or None
     return run_supervisor_handoff_enqueue(
         conn,
         device_id=device_id,
@@ -996,11 +997,8 @@ def plan_goal_dag(
     for idx, st in enumerate(base_steps):
         tool_name = normalize_tool_name(st["tool"])
         step_id = f"step_{idx + 1}"
-        prev_id = f"step_{idx}" if idx > 0 else None
         step_args = dict(st.get("args") or {})
         step_args["goal"] = clean_goal
-        if prev_id:
-            step_args["_upstream_context"] = f"{{{{blackboard.{prev_id}.summary}}}}"
 
         # Assign target device (supports multi-device orchestration if target_devices provided)
         assigned_device = device_id or "local"
@@ -1030,7 +1028,7 @@ def plan_goal_dag(
             "tool": tool_name,
             "action": tool_name,
             "args": step_args,
-            "depends_on": [prev_id] if prev_id else [],
+            "depends_on": [],
             "tier": tier_val,
             "requires_approval": requires_approval,
             "guard": guard,
@@ -1044,7 +1042,6 @@ def plan_goal_dag(
         s["tool"] == "desktop_a11y_snapshot" for s in dynamic_steps
     ):
         next_idx = len(dynamic_steps) + 1
-        prev_id = f"step_{next_idx - 1}" if dynamic_steps else None
         dynamic_steps.append({
             "step_id": f"step_{next_idx}",
             "index": next_idx,
@@ -1055,7 +1052,7 @@ def plan_goal_dag(
             "tool": "desktop_a11y_snapshot",
             "action": "desktop_a11y_snapshot",
             "args": {"interactive_only": True, "max_elements": 80, "goal": clean_goal},
-            "depends_on": [prev_id] if prev_id else [],
+            "depends_on": [],
             "tier": TOOL_TIERS["desktop_a11y_snapshot"].value if "desktop_a11y_snapshot" in TOOL_TIERS else 1,
             "requires_approval": False,
             "guard": {"require_online": (device_id or "local") != "local"},
@@ -1097,4 +1094,3 @@ def plan_goal_dag(
         ],
         "steps": dynamic_steps,
     }
-

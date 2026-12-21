@@ -215,7 +215,8 @@ beyond the approver.
 | Method | Path | Auth | Summary |
 | --- | --- | --- | --- |
 | GET | `/api/approvals` | Bearer, Admin, Session | list_approvals |
-| GET | `/api/approvals/quick/{approval_id}` | — | quick_approval |
+| GET | `/api/approvals/quick/{approval_id}` | — | quick_approval_preview |
+| POST | `/api/approvals/quick/{approval_id}` | — | quick_approval |
 | DELETE | `/api/approvals/{approval_id}` | Admin, Session | delete_approval |
 | PUT | `/api/approvals/{approval_id}` | Admin, Session | update_approval |
 | POST | `/api/approvals/{approval_id}/decide` | Bearer, Admin, Session | decide_approval |
@@ -268,6 +269,8 @@ beyond the approver.
 | DELETE | `/api/workflows/{workflow_id}` | Admin, Session | delete_workflow |
 | GET | `/api/workflows/{workflow_id}` | Admin, Session | get_workflow |
 | POST | `/api/workflows/{workflow_id}/cancel` | Admin, Session | cancel_workflow |
+| POST | `/api/workflows/{workflow_id}/pause` | Admin, Session | pause_workflow |
+| POST | `/api/workflows/{workflow_id}/resume` | Admin, Session | resume_workflow |
 | POST | `/api/workflows/{workflow_id}/retry` | Admin, Session | retry_workflow |
 | POST | `/api/workflows/{workflow_id}/schedule` | Admin, Session | schedule_workflow |
 | GET | `/api/workflows/{workflow_id}/stream` | Admin, Session | stream_workflow_progress |
@@ -425,8 +428,12 @@ beyond the approver.
 | POST | `/api/supervisor/recover` | Admin, Session | supervisor_recover_api |
 | GET | `/api/traces/{trace_id}` | Admin, Session | get_trace_timeline |
 
-*265 (method, path) pairs listed — generated from the live app; see the note at the top of this file.*
+*268 (method, path) pairs listed — generated from the live app; see the note at the top of this file.*
 <!-- END GENERATED ROUTES -->
+
+## Workflow scheduling
+
+Workflow DAG steps whose dependencies have completed may run concurrently, up to `AI_BRIDGE_WORKFLOW_MAX_PARALLEL` active steps per process (default 4, maximum 8). A device has at most one workflow step active at a time; direct local-device actions are serialized. Steps without explicit `depends_on` retain the legacy sequential interpretation, while an explicit empty list marks an independent root. Approval-required steps form a scheduling barrier. Pause and cancel stop new work and allow already-running steps to checkpoint before stopping. Auto-generated supervisor DAG handoffs default to fanout because their generated steps are independent; pass `mode: "gated"` to retain the legacy one-at-a-time handoff behavior.
 
 ## Mounted surfaces (combined app)
 

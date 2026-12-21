@@ -16,6 +16,7 @@ HEADERS = {"x-admin-token": ADMIN}
 
 def _make_client(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_BRIDGE_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("AI_BRIDGE_SETTINGS_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
     app = create_app(admin_token=ADMIN, db_path=tmp_path / "ctrl.db")
     return TestClient(app), app
 
@@ -194,7 +195,7 @@ def test_alerts_config_test_deliveries_and_backups(tmp_path, monkeypatch):
 
         get_res = client.get("/api/alerts/config", headers=HEADERS)
         assert get_res.status_code == 200
-        assert "hooks.slack.com" in get_res.json()["slack_webhook"]
+        assert get_res.json()["slack_webhook"] == "********"
 
         test_res = client.post("/api/alerts/test", headers=HEADERS)
         assert test_res.status_code == 200

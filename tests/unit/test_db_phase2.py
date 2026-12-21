@@ -289,8 +289,8 @@ def test_minimal_pre013_db_applies_013_014_015_016(tmp_path):
     )
     raw.commit()
     applied = migrations.run_migrations(raw)
-    # 016 (Wave 6A, Gate 16) and 017 (Release 2) also apply cleanly on minimal DBs.
-    assert applied == ["013", "014", "015", "016", "017"]
+    # All current additive migrations, including workflow runtime options, apply on minimal DBs.
+    assert applied == ["013", "014", "015", "016", "017", "018"]
     assert raw.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 1
     raw.close()
 

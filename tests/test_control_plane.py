@@ -268,7 +268,8 @@ class TestRateLimiting:
 
 
 class TestWebhookSettings:
-    def test_set_and_get_webhook(self, client, admin_headers):
+    def test_set_and_get_webhook(self, client, admin_headers, monkeypatch):
+        monkeypatch.setenv("AI_BRIDGE_SETTINGS_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
         resp = client.post("/api/settings/webhook", json={"webhook_url": "https://hooks.slack.com/services/test"}, headers=admin_headers)
         assert resp.status_code == 200
         assert resp.json()["configured"] is True
