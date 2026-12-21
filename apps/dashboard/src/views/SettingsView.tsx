@@ -12,7 +12,7 @@ import type {
   ThemeMode,
   UserRecord,
 } from "../types";
-import { Button, Modal, StatusBadge, SurfaceCard, Toggle } from "../components/ui";
+import { Button, Modal, StateBanner, StatusBadge, SurfaceCard, Toggle } from "../components/ui";
 
 export function SettingsView({
   api,
@@ -45,6 +45,8 @@ export function SettingsView({
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [backups, setBackups] = useState<BackupItem[]>([]);
   const [backupBackend, setBackupBackend] = useState("sqlite");
+  const [backupLoadState, setBackupLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [backupLoadError, setBackupLoadError] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<AlertConfigState>({
     slack_webhook: "",
     discord_webhook: "",
@@ -64,19 +66,56 @@ export function SettingsView({
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState<"viewer" | "operator" | "admin">("operator");
 
+  async function loadBackups() {
+    setBackupLoadState("loading");
+    setBackupLoadError(null);
+    try {
+      const response: unknown = await api.listBackups();
+      if (!response || typeof response !== "object" || Array.isArray(response)) {
+        throw new Error("The Control Plane returned an invalid backup list.");
+      }
+      const payload = response as Record<string, unknown>;
+      const items = payload.items;
+      if (
+        !Array.isArray(items) ||
+        typeof payload.backend !== "string" ||
+        payload.backend.trim().length === 0 ||
+        items.some((entry) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) return true;
+          const item = entry as Record<string, unknown>;
+          return (
+            typeof item.filename !== "string" ||
+            item.filename.trim().length === 0 ||
+            typeof item.size_bytes !== "number" ||
+            !Number.isFinite(item.size_bytes) ||
+            item.size_bytes < 0 ||
+            typeof item.created_at !== "number" ||
+            !Number.isFinite(item.created_at)
+          );
+        })
+      ) {
+        throw new Error("The Control Plane returned an incomplete backup list.");
+      }
+
+      setBackups(items as BackupItem[]);
+      setBackupBackend(payload.backend);
+      setBackupLoadState("ready");
+    } catch (error) {
+      setBackupLoadError(error instanceof Error ? error.message : "Unknown error while loading backups.");
+      setBackupLoadState("error");
+    }
+  }
+
   async function loadAll() {
-    const [rd, us, bk, al, dl, tn] = await Promise.all([
+    const [rd, us, al, dl, tn] = await Promise.all([
       api.getReadiness().catch(() => null),
       api.listUsers().catch(() => []),
-      api.listBackups().catch(() => ({ items: [], backend: "sqlite" })),
       api.getAlertsConfig().catch(() => null),
       api.listAlertDeliveries().catch(() => []),
       api.listTenants().catch(() => ({ tenants: ["default"], items: [] })),
     ]);
     setReadiness(rd);
     setUsers(us);
-    setBackups(bk.items || []);
-    setBackupBackend(bk.backend || "sqlite");
     if (al) setAlerts((prev) => ({ ...prev, ...al }));
     setDeliveries(dl);
     setTenants(tn.items || []);
@@ -84,6 +123,7 @@ export function SettingsView({
 
   useEffect(() => {
     void loadAll();
+    void loadBackups();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
@@ -279,7 +319,7 @@ export function SettingsView({
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 14, fontWeight: 500 }}>
-              <Database size={15} /> Backups ({backupBackend})
+              <Database size={15} /> {backupLoadState === "ready" ? `Backups (${backupBackend})` : "Backups"}
             </span>
             <Button
               size="sm"
@@ -287,16 +327,31 @@ export function SettingsView({
               onClick={async () => {
                 const bk = await api.createBackup();
                 onToast(`Created backup ${bk.filename}`);
-                await loadAll();
+                await loadBackups();
               }}
             >
               <Plus size={12} /> Create Snapshot
             </Button>
           </div>
-          {backups.length === 0 ? (
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              No snapshots taken yet.
+          {backupLoadState === "loading" ? (
+            <div role="status" aria-label="Loading backup snapshots" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading snapshots…</span>
+              <div className="skel" style={{ height: 44, borderRadius: 8 }} />
+              <div className="skel" style={{ height: 44, borderRadius: 8, opacity: 0.45 }} />
             </div>
+          ) : backupLoadState === "error" ? (
+            <StateBanner
+              kind="offline"
+              title="Couldn't load backup snapshots"
+              detail={backupLoadError ?? "The Control Plane did not return a usable backup list."}
+              action={<Button size="sm" onClick={() => void loadBackups()}>Retry</Button>}
+            />
+          ) : backups.length === 0 ? (
+            <StateBanner
+              kind="empty"
+              title="No snapshots taken yet"
+              detail="Create a snapshot to establish a restore point for the Control Plane."
+            />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {backups.slice(0, 6).map((b) => (
@@ -325,7 +380,7 @@ export function SettingsView({
                     onClick={async () => {
                       await api.restoreBackup(b.filename);
                       onToast(`Restored ${b.filename}`);
-                      await loadAll();
+                      await loadBackups();
                     }}
                   >
                     Restore

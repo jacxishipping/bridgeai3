@@ -129,8 +129,20 @@ export default function App() {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [audit, setAudit] = useState<AuditRecord[]>([]);
+  const [auditLoadState, setAuditLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [auditLoadError, setAuditLoadError] = useState<string | null>(null);
+  const [auditRefreshError, setAuditRefreshError] = useState<string | null>(null);
+  const [auditLoading, setAuditLoading] = useState(true);
+  const auditLoadedRef = useRef(false);
+  const auditRequestRef = useRef(0);
   const [telemetry, setTelemetry] = useState<FleetTelemetrySummary | null>(null);
   const [incidents, setIncidents] = useState<IncidentInboxResponse | null>(null);
+  const [incidentLoadState, setIncidentLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [incidentLoadError, setIncidentLoadError] = useState<string | null>(null);
+  const [incidentRefreshError, setIncidentRefreshError] = useState<string | null>(null);
+  const [incidentLoading, setIncidentLoading] = useState(true);
+  const incidentLoadedRef = useRef(false);
+  const incidentRequestRef = useRef(0);
   const [inspectedDevice, setInspectedDevice] = useState<DeviceRecord | null>(null);
   const [inspectedTraceId, setInspectedTraceId] = useState<string>("");
   const [tenantOptions, setTenantOptions] = useState<string[]>([]);
@@ -222,21 +234,85 @@ export default function App() {
     });
   }, [showToast]);
 
+  const refreshAudit = useCallback(async () => {
+    const requestId = ++auditRequestRef.current;
+    const hasConfirmedAudit = auditLoadedRef.current;
+    setAuditLoading(true);
+    if (!hasConfirmedAudit) {
+      setAuditLoadState("loading");
+      setAuditLoadError(null);
+      setAuditRefreshError(null);
+    }
+
+    try {
+      const records = await api.listAudit();
+      if (requestId !== auditRequestRef.current) return;
+      auditLoadedRef.current = true;
+      setAudit(records);
+      setAuditLoadState("ready");
+      setAuditLoadError(null);
+      setAuditRefreshError(null);
+    } catch (error) {
+      if (requestId !== auditRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading the audit ledger.";
+      if (auditLoadedRef.current) {
+        setAuditRefreshError(message);
+      } else {
+        setAuditLoadState("error");
+        setAuditLoadError(message);
+      }
+    } finally {
+      if (requestId === auditRequestRef.current) setAuditLoading(false);
+    }
+  }, [api]);
+
+  const refreshIncidents = useCallback(async () => {
+    const requestId = ++incidentRequestRef.current;
+    const hasConfirmedInbox = incidentLoadedRef.current;
+    setIncidentLoading(true);
+    if (!hasConfirmedInbox) {
+      setIncidentLoadState("loading");
+      setIncidentLoadError(null);
+      setIncidentRefreshError(null);
+    }
+
+    try {
+      const inbox = await api.listIncidents(false);
+      if (requestId !== incidentRequestRef.current) return;
+      incidentLoadedRef.current = true;
+      setIncidents(inbox);
+      setIncidentLoadState("ready");
+      setIncidentLoadError(null);
+      setIncidentRefreshError(null);
+    } catch (error) {
+      if (requestId !== incidentRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading incidents.";
+      if (incidentLoadedRef.current) {
+        setIncidentRefreshError(message);
+      } else {
+        setIncidentLoadState("error");
+        setIncidentLoadError(message);
+      }
+    } finally {
+      if (requestId === incidentRequestRef.current) setIncidentLoading(false);
+    }
+  }, [api]);
+
   const refreshAll = useCallback(
     async (initial = false) => {
       if (!session) return;
       if (initial) setLoading(true);
       setRefreshSpin(true);
+      void refreshAudit();
+      void refreshIncidents();
       try {
-        const [healthRes, devList, taskList, approvalList, auditList, fleetTel, incInbox] =
+        const [healthRes, devList, taskList, approvalList, fleetTel] =
           await Promise.all([
             api.pingHealth(session.controlUrl),
             api.listDevices(),
             api.listTasks(),
             api.listApprovals().catch(() => [] as ApprovalRecord[]),
-            api.listAudit().catch(() => [] as AuditRecord[]),
             api.getFleetTelemetry().catch(() => null),
-            api.listIncidents(false).catch(() => null),
           ]);
         const okAt = Date.now();
         setLatencyMs(healthRes.latencyMs);
@@ -246,9 +322,7 @@ export default function App() {
         setDevices(devList);
         setTasks(taskList);
         setApprovals(approvalList);
-        setAudit(auditList);
         setTelemetry(fleetTel);
-        setIncidents(incInbox);
         if (fleetTel) {
           // Record one real sample per poll. Real timestamps, no synthesis.
           setLiveSamples((prev) => {
@@ -277,7 +351,7 @@ export default function App() {
         window.setTimeout(() => setRefreshSpin(false), 380);
       }
     },
-    [api, session, showToast],
+    [api, refreshAudit, refreshIncidents, session, showToast],
   );
 
   useEffect(() => {
@@ -307,6 +381,26 @@ export default function App() {
     // Legacy admin token may address any tenant via ?tenant=; session users stay scoped server-side.
     api.setTenantFilter(session.mode === "admin_token" ? activeTenant || "default" : null);
   }, [activeTenant, api, session]);
+
+  useEffect(() => {
+    auditRequestRef.current += 1;
+    auditLoadedRef.current = false;
+    setAudit([]);
+    setAuditLoadState("loading");
+    setAuditLoadError(null);
+    setAuditRefreshError(null);
+    setAuditLoading(Boolean(session));
+  }, [activeTenant, session]);
+
+  useEffect(() => {
+    incidentRequestRef.current += 1;
+    incidentLoadedRef.current = false;
+    setIncidents(null);
+    setIncidentLoadState("loading");
+    setIncidentLoadError(null);
+    setIncidentRefreshError(null);
+    setIncidentLoading(Boolean(session));
+  }, [activeTenant, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -797,8 +891,14 @@ export default function App() {
             />
           ) : section === "incidents" ? (
             <IncidentsView
+              key={activeTenant}
               api={api}
               inbox={incidents}
+              inboxLoadState={incidentLoadState}
+              inboxLoadError={incidentLoadError}
+              inboxRefreshError={incidentRefreshError}
+              inboxLoading={incidentLoading}
+              onRetryInbox={refreshIncidents}
               density={density}
               onRefresh={() => refreshAll(false)}
               onToast={showToast}
@@ -815,6 +915,11 @@ export default function App() {
             <AuditLogsView
               api={api}
               audit={audit}
+              auditLoadState={auditLoadState}
+              auditLoadError={auditLoadError}
+              auditRefreshError={auditRefreshError}
+              auditLoading={auditLoading}
+              onRetryAudit={refreshAudit}
               initialTraceId={inspectedTraceId}
               onToast={showToast}
             />

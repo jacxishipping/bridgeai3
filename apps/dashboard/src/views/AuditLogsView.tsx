@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, GitCommitHorizontal, Search, ShieldCheck, Terminal } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { AuditRecord, AuditVerifyResult, TraceTimeline } from "../types";
-import { Button, Chip, StatusBadge, SurfaceCard, UnderlineTabs } from "../components/ui";
+import { Button, Chip, StateBanner, StatusBadge, SurfaceCard, UnderlineTabs } from "../components/ui";
 import { CopyableText } from "../components/CopyButton";
 
 interface UnifiedTimelineEntry {
@@ -18,11 +18,21 @@ interface UnifiedTimelineEntry {
 export function AuditLogsView({
   api,
   audit,
+  auditLoadState,
+  auditLoadError,
+  auditRefreshError,
+  auditLoading,
+  onRetryAudit,
   initialTraceId = "",
   onToast,
 }: {
   api: ApiClient;
   audit: AuditRecord[];
+  auditLoadState: "loading" | "ready" | "error";
+  auditLoadError: string | null;
+  auditRefreshError: string | null;
+  auditLoading: boolean;
+  onRetryAudit: () => Promise<void>;
   initialTraceId?: string;
   onToast: (msg: string) => void;
 }) {
@@ -225,7 +235,7 @@ export function AuditLogsView({
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "ledger", label: `Hash-Chained Ledger (${audit.length})` },
+          { id: "ledger", label: `Hash-Chained Ledger (${auditLoadState === "ready" ? audit.length : "—"})` },
           { id: "trace", label: "Trace Viewer" },
           { id: "logs", label: "Service Logs" },
         ]}
@@ -243,6 +253,16 @@ export function AuditLogsView({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          {auditLoadState === "ready" && auditRefreshError && (
+            <div style={{ padding: "10px 12px 0" }}>
+              <StateBanner
+                kind="degraded"
+                title="Couldn't refresh the audit ledger"
+                detail={`Showing the last confirmed audit records. ${auditRefreshError}`}
+                action={<Button size="sm" disabled={auditLoading} onClick={() => void onRetryAudit()}>{auditLoading ? "Refreshing…" : "Retry"}</Button>}
+              />
+            </div>
+          )}
           <div className="table-wrap">
             <table className="saas-table">
               <thead>
@@ -257,61 +277,99 @@ export function AuditLogsView({
                 </tr>
               </thead>
               <tbody>
-                {filteredAudit.slice(0, 80).map((a) => (
-                  <tr key={a.id}>
-                    <td className="mono">{a.id}</td>
-                    <td className="mono" style={{ color: "var(--text-muted)" }}>
-                      {new Date(a.ts * 1000).toLocaleString()}
-                    </td>
-                    <td className="mono">{a.actor}</td>
-                    <td>
-                      <div style={{ fontWeight: 500 }}>{a.tool}</div>
-                      {a.device_id && (
-                        <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                          node: {a.device_id}
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <StatusBadge
-                        status={
-                          a.decision === "allowed" || a.decision === "executed"
-                            ? "ok"
-                            : a.decision === "denied"
-                              ? "err"
-                              : "warn"
-                        }
-                        label={a.decision}
-                      />
-                    </td>
-                    <td>
-                      {a.trace_id ? (
-                        <Chip
-                          onClick={() => {
-                            setTraceInput(a.trace_id!);
-                            setTab("trace");
-                            void lookupTrace(a.trace_id!);
-                          }}
-                        >
-                          <span className="mono" style={{ fontSize: 11 }}>
-                            {a.trace_id.slice(0, 14)}…
-                          </span>
-                        </Chip>
-                      ) : (
-                        <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>—</span>
-                      )}
-                    </td>
-                    <td className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                      {a.entry_hash ? (
-                        <CopyableText value={a.entry_hash} className="mono" >
-                          {a.entry_hash.slice(0, 18)}…
-                        </CopyableText>
-                      ) : (
-                        "—"
-                      )}
+                {auditLoadState === "loading" ? (
+                  <tr>
+                    <td colSpan={7} style={{ padding: 20 }}>
+                      <div role="status" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading audit records…</span>
+                        <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+                      </div>
                     </td>
                   </tr>
-                ))}
+                ) : auditLoadState === "error" ? (
+                  <tr>
+                    <td colSpan={7} style={{ padding: 20 }}>
+                      <StateBanner
+                        kind="offline"
+                        title="Couldn't load the audit ledger"
+                        detail={auditLoadError ?? "The Control Plane did not return audit records."}
+                        action={<Button size="sm" disabled={auditLoading} onClick={() => void onRetryAudit()}>Retry</Button>}
+                      />
+                    </td>
+                  </tr>
+                ) : filteredAudit.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} style={{ textAlign: "center", padding: 26, color: "var(--text-muted)" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, flexWrap: "wrap" }}>
+                        <span>{audit.length === 0 ? "No audit records yet." : `No audit entries match “${query.trim()}”.`}</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={auditLoading}
+                          onClick={() => (audit.length === 0 ? void onRetryAudit() : setQuery(""))}
+                        >
+                          {audit.length === 0 ? (auditLoading ? "Refreshing…" : "Refresh ledger") : "Clear filter"}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAudit.slice(0, 80).map((a) => (
+                    <tr key={a.id}>
+                      <td className="mono">{a.id}</td>
+                      <td className="mono" style={{ color: "var(--text-muted)" }}>
+                        {new Date(a.ts * 1000).toLocaleString()}
+                      </td>
+                      <td className="mono">{a.actor}</td>
+                      <td>
+                        <div style={{ fontWeight: 500 }}>{a.tool}</div>
+                        {a.device_id && (
+                          <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                            node: {a.device_id}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <StatusBadge
+                          status={
+                            a.decision === "allowed" || a.decision === "executed"
+                              ? "ok"
+                              : a.decision === "denied"
+                                ? "err"
+                                : "warn"
+                          }
+                          label={a.decision}
+                        />
+                      </td>
+                      <td>
+                        {a.trace_id ? (
+                          <Chip
+                            onClick={() => {
+                              setTraceInput(a.trace_id!);
+                              setTab("trace");
+                              void lookupTrace(a.trace_id!);
+                            }}
+                          >
+                            <span className="mono" style={{ fontSize: 11 }}>
+                              {a.trace_id.slice(0, 14)}…
+                            </span>
+                          </Chip>
+                        ) : (
+                          <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>—</span>
+                        )}
+                      </td>
+                      <td className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                        {a.entry_hash ? (
+                          <CopyableText value={a.entry_hash} className="mono" >
+                            {a.entry_hash.slice(0, 18)}…
+                          </CopyableText>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

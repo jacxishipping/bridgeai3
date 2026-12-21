@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plug, RefreshCw, Play, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { Density, McpServerRecord, McpTemplate } from "../types";
@@ -8,6 +8,7 @@ import {
   Button,
   Modal,
   SlideOverDrawer,
+  StateBanner,
   StatusBadge,
   SurfaceCard,
   Toggle,
@@ -75,6 +76,12 @@ export function McpServersView({
   onToast: (msg: string) => void;
 }) {
   const [servers, setServers] = useState<McpServerRecord[] | null>(null);
+  const [serverLoadState, setServerLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [serverLoadError, setServerLoadError] = useState<string | null>(null);
+  const [serverRefreshError, setServerRefreshError] = useState<string | null>(null);
+  const [serversLoading, setServersLoading] = useState(true);
+  const serversLoadedRef = useRef(false);
+  const serverRequestRef = useRef(0);
   const [templates, setTemplates] = useState<McpTemplate[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState>(emptyEditor);
@@ -89,13 +96,36 @@ export function McpServersView({
   const [executing, setExecuting] = useState(false);
 
   const load = useCallback(async () => {
-    try {
-      setServers(await api.listMcpServers());
-    } catch (err) {
-      setServers([]);
-      onToast(err instanceof Error ? err.message : "Could not load MCP servers");
+    const requestId = ++serverRequestRef.current;
+    const hasConfirmedList = serversLoadedRef.current;
+    setServersLoading(true);
+    if (!hasConfirmedList) {
+      setServerLoadState("loading");
+      setServerLoadError(null);
+      setServerRefreshError(null);
     }
-  }, [api, onToast]);
+
+    try {
+      const result = await api.listMcpServers();
+      if (requestId !== serverRequestRef.current) return;
+      serversLoadedRef.current = true;
+      setServers(result);
+      setServerLoadState("ready");
+      setServerLoadError(null);
+      setServerRefreshError(null);
+    } catch (error) {
+      if (requestId !== serverRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading MCP servers.";
+      if (serversLoadedRef.current) {
+        setServerRefreshError(message);
+      } else {
+        setServerLoadState("error");
+        setServerLoadError(message);
+      }
+    } finally {
+      if (requestId === serverRequestRef.current) setServersLoading(false);
+    }
+  }, [api]);
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -106,8 +136,18 @@ export function McpServersView({
   }, [api]);
 
   useEffect(() => {
+    serverRequestRef.current += 1;
+    serversLoadedRef.current = false;
+    setServers(null);
+    setServerLoadState("loading");
+    setServerLoadError(null);
+    setServerRefreshError(null);
+    setServersLoading(true);
     void load();
     void loadTemplates();
+    return () => {
+      serverRequestRef.current += 1;
+    };
   }, [load, loadTemplates]);
 
   const openEditor = (server: McpServerRecord | null) => {
@@ -371,13 +411,13 @@ export function McpServersView({
       <SurfaceCard>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div style={{ display: "flex", gap: 18, fontSize: 12, color: "var(--text-muted)" }} className="mono">
-            <span>{counts.total} servers</span>
-            <span>{counts.healthy} healthy</span>
-            <span>{counts.tools} tools</span>
+            <span>{serverLoadState === "ready" ? counts.total : "—"} servers</span>
+            <span>{serverLoadState === "ready" ? counts.healthy : "—"} healthy</span>
+            <span>{serverLoadState === "ready" ? counts.tools : "—"} tools</span>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <Button variant="ghost" size="sm" onClick={() => void load()}>
-              <RefreshCw size={14} /> Refresh
+            <Button variant="ghost" size="sm" disabled={serversLoading} onClick={() => void load()}>
+              <RefreshCw size={14} /> {serversLoading && serverLoadState === "ready" ? "Refreshing…" : "Refresh"}
             </Button>
             <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
               <Plug size={14} /> Add server
@@ -387,27 +427,51 @@ export function McpServersView({
       </SurfaceCard>
 
       <SurfaceCard>
-        {servers === null ? (
-          <div style={{ padding: 20, color: "var(--text-muted)", fontSize: 13 }}>Loading MCP servers…</div>
-        ) : servers.length === 0 ? (
-          <EmptyState
-            title="No MCP servers yet"
-            detail="Connect an MCP endpoint to give your agents extra tools: GitHub, Slack, search, or your own service."
-            action={
-              <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
-                Add the first server
-              </Button>
-            }
+        {serverLoadState === "loading" ? (
+          <div role="status" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Loading MCP servers…</span>
+            <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+          </div>
+        ) : serverLoadState === "error" ? (
+          <StateBanner
+            kind="offline"
+            title="Couldn't load MCP servers"
+            detail={serverLoadError ?? "The Control Plane did not return a usable server list."}
+            action={<Button size="sm" disabled={serversLoading} onClick={() => void load()}>Retry</Button>}
           />
         ) : (
-          <DataTable
-            columns={columns}
-            rows={servers}
-            rowKey={(s) => s.id}
-            density={density === "compact" ? "compact" : "normal"}
-            onRowClick={openDetail}
-            caption="MCP servers"
-          />
+          <>
+            {serverRefreshError && (
+              <div style={{ padding: "10px 12px 0" }}>
+                <StateBanner
+                  kind="degraded"
+                  title="Couldn't refresh MCP servers"
+                  detail={`Showing the last confirmed server list. ${serverRefreshError}`}
+                  action={<Button size="sm" disabled={serversLoading} onClick={() => void load()}>{serversLoading ? "Refreshing…" : "Retry"}</Button>}
+                />
+              </div>
+            )}
+            {(servers ?? []).length === 0 ? (
+              <EmptyState
+                title="No MCP servers yet"
+                detail="Connect an MCP endpoint to give your agents extra tools: GitHub, Slack, search, or your own service."
+                action={
+                  <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
+                    Add the first server
+                  </Button>
+                }
+              />
+            ) : (
+              <DataTable
+                columns={columns}
+                rows={servers ?? []}
+                rowKey={(s) => s.id}
+                density={density === "compact" ? "compact" : "normal"}
+                onRowClick={openDetail}
+                caption="MCP servers"
+              />
+            )}
+          </>
         )}
       </SurfaceCard>
 

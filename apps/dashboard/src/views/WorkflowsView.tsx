@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -29,7 +29,7 @@ import type {
   WorkflowRecord,
   WorkflowTemplate,
 } from "../types";
-import { Button, Chip, Modal, SlideOverDrawer, StatusBadge, SurfaceCard, Toggle } from "../components/ui";
+import { Button, Chip, Modal, SlideOverDrawer, StateBanner, StatusBadge, SurfaceCard, Toggle } from "../components/ui";
 
 const TOOL_CATALOG: Array<{ category: string; tool: string; tier: number; defaultArgs: Record<string, unknown> }> = [
   { category: "System & Telemetry", tool: "get_system_info", tier: 1, defaultArgs: {} },
@@ -71,6 +71,33 @@ function inferTier(tool: string): number {
   return found ? found.tier : 1;
 }
 
+function parseWorkflowList(value: unknown): WorkflowRecord[] {
+  if (!Array.isArray(value)) {
+    throw new Error("The Control Plane returned an invalid workflow list.");
+  }
+  const valid = value.every((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    const workflow = entry as Record<string, unknown>;
+    return (
+      typeof workflow.id === "string" &&
+      workflow.id.trim().length > 0 &&
+      typeof workflow.name === "string" &&
+      typeof workflow.status === "string" &&
+      workflow.status.trim().length > 0 &&
+      typeof workflow.current_step === "number" &&
+      Number.isInteger(workflow.current_step) &&
+      workflow.current_step >= 0 &&
+      typeof workflow.total_steps === "number" &&
+      Number.isInteger(workflow.total_steps) &&
+      workflow.total_steps >= 0
+    );
+  });
+  if (!valid) {
+    throw new Error("The Control Plane returned an incomplete workflow record.");
+  }
+  return value as WorkflowRecord[];
+}
+
 export function WorkflowsView({
   api,
   devices,
@@ -82,6 +109,12 @@ export function WorkflowsView({
 }) {
   const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowRecord[]>([]);
+  const [workflowLoadState, setWorkflowLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [workflowLoadError, setWorkflowLoadError] = useState<string | null>(null);
+  const [workflowRefreshError, setWorkflowRefreshError] = useState<string | null>(null);
+  const [workflowRefreshing, setWorkflowRefreshing] = useState(false);
+  const workflowsLoadedRef = useRef(false);
+  const workflowRequestRef = useRef(0);
   const [roles, setRoles] = useState<RoleAgentRecord[]>([]);
   const [profiles, setProfiles] = useState<string[]>(["auto", "code", "research", "desktop", "browser", "full"]);
 
@@ -143,15 +176,45 @@ export function WorkflowsView({
   const [blackboardBusy, setBlackboardBusy] = useState(false);
   const [lastHandoffId, setLastHandoffId] = useState("");
 
-  async function loadAll() {
+  async function loadWorkflowExecutions() {
+    const requestId = ++workflowRequestRef.current;
+    if (workflowsLoadedRef.current) {
+      setWorkflowRefreshing(true);
+    } else {
+      setWorkflowLoadState("loading");
+      setWorkflowLoadError(null);
+    }
+
     try {
-      const [tpls, wfs, rl] = await Promise.all([
+      const result = parseWorkflowList(await api.listWorkflows());
+      if (requestId !== workflowRequestRef.current) return;
+      workflowsLoadedRef.current = true;
+      setWorkflows(result);
+      setWorkflowLoadState("ready");
+      setWorkflowLoadError(null);
+      setWorkflowRefreshError(null);
+    } catch (error) {
+      if (requestId !== workflowRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading workflow executions.";
+      if (workflowsLoadedRef.current) {
+        setWorkflowRefreshError(message);
+      } else {
+        setWorkflowLoadState("error");
+        setWorkflowLoadError(message);
+      }
+    } finally {
+      if (requestId === workflowRequestRef.current) setWorkflowRefreshing(false);
+    }
+  }
+
+  async function loadAll() {
+    void loadWorkflowExecutions();
+    try {
+      const [tpls, rl] = await Promise.all([
         api.listWorkflowTemplates().catch(() => []),
-        api.listWorkflows().catch(() => []),
         api.listRoles().catch(() => ({ roles: [], profiles: ["code", "research", "desktop", "browser", "full"] })),
       ]);
       setTemplates(tpls);
-      setWorkflows(wfs);
       setRoles(rl.roles || []);
       if (rl.profiles?.length) {
         setProfiles(["auto", ...rl.profiles.filter((p) => p !== "auto")]);
@@ -175,6 +238,13 @@ export function WorkflowsView({
   }
 
   useEffect(() => {
+    workflowRequestRef.current += 1;
+    workflowsLoadedRef.current = false;
+    setWorkflows([]);
+    setWorkflowLoadState("loading");
+    setWorkflowLoadError(null);
+    setWorkflowRefreshError(null);
+    setWorkflowRefreshing(false);
     void loadAll();
     const t = window.setInterval(() => void loadAll(), 5000);
     return () => window.clearInterval(t);
@@ -934,12 +1004,35 @@ export function WorkflowsView({
             style={{
               padding: "12px 16px",
               borderBottom: "1px solid var(--border-hair)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
               fontSize: 14,
               fontWeight: 500,
             }}
           >
-            Workflow &amp; DAG Executions
+            <span>Workflow &amp; DAG Executions</span>
+            {workflowRefreshing && !workflowRefreshError && (
+              <span role="status" className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                Refreshing…
+              </span>
+            )}
           </div>
+          {workflowRefreshError && (
+            <div style={{ padding: "10px 12px 0" }}>
+              <StateBanner
+                kind="degraded"
+                title="Couldn't refresh workflow executions"
+                detail={`Showing the last confirmed list. ${workflowRefreshError}`}
+                action={
+                  <Button size="sm" disabled={workflowRefreshing} onClick={() => void loadWorkflowExecutions()}>
+                    {workflowRefreshing ? "Refreshing…" : "Retry"}
+                  </Button>
+                }
+              />
+            </div>
+          )}
           <div className="table-wrap">
             <table className="saas-table">
               <thead>
@@ -952,7 +1045,27 @@ export function WorkflowsView({
                 </tr>
               </thead>
               <tbody>
-                {workflows.length === 0 ? (
+                {workflowLoadState === "loading" ? (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 20 }}>
+                      <div role="status" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading workflow executions…</span>
+                        <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+                      </div>
+                    </td>
+                  </tr>
+                ) : workflowLoadState === "error" ? (
+                  <tr>
+                    <td colSpan={5} style={{ padding: 12 }}>
+                      <StateBanner
+                        kind="offline"
+                        title="Couldn't load workflow executions"
+                        detail={workflowLoadError ?? "The Control Plane did not return a usable workflow list."}
+                        action={<Button size="sm" onClick={() => void loadWorkflowExecutions()}>Retry</Button>}
+                      />
+                    </td>
+                  </tr>
+                ) : workflows.length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ textAlign: "center", padding: 26, color: "var(--text-muted)" }}>
                       No workflow executions yet. Launch a DAG from the Visual Builder above.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   Database,
@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { BackupItem, DeviceRecord, MemorySnippetRecord, TenantUsageSummary } from "../types";
-import { Button, Chip, SurfaceCard } from "../components/ui";
+import { Button, Chip, StateBanner, SurfaceCard } from "../components/ui";
 import { fmtBytes, fmtDateTime, titleCase } from "../lib/format";
 
 function when(ts: number | null | undefined): string {
@@ -66,6 +66,13 @@ export function PlatformAdminView({
   const [features, setFeatures] = useState<Record<string, { enabled: boolean; env_var: string; description: string }> | null>(null);
   const [metrics, setMetrics] = useState<Record<string, unknown> | null>(null);
   const [usage, setUsage] = useState<TenantUsageSummary | null>(null);
+  const [usageLoadState, setUsageLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [usageLoadError, setUsageLoadError] = useState<string | null>(null);
+  const [usageRefreshError, setUsageRefreshError] = useState<string | null>(null);
+  const [usageLoading, setUsageLoading] = useState(true);
+  const usageLoadedRef = useRef(false);
+  const usageRequestRef = useRef(0);
+  const usageTenantRef = useRef(tenant);
   const [snippets, setSnippets] = useState<MemorySnippetRecord[] | null>(null);
   const [snippetsBlocked, setSnippetsBlocked] = useState(false);
   const [backups, setBackups] = useState<{ items: BackupItem[]; backend: string } | null>(null);
@@ -94,11 +101,54 @@ export function PlatformAdminView({
   const [snipSource, setSnipSource] = useState("");
   const [snipBusy, setSnipBusy] = useState(false);
 
+  const loadTenantUsage = useCallback(async () => {
+    if (usageTenantRef.current !== tenant) {
+      usageTenantRef.current = tenant;
+      usageLoadedRef.current = false;
+      setUsage(null);
+      setUsageLoadState("loading");
+      setUsageLoadError(null);
+      setUsageRefreshError(null);
+    }
+
+    const requestId = ++usageRequestRef.current;
+    const hasConfirmedUsage = usageLoadedRef.current;
+    setUsageLoading(true);
+    if (!hasConfirmedUsage) {
+      setUsageLoadState("loading");
+      setUsageLoadError(null);
+      setUsageRefreshError(null);
+    } else {
+      setUsageRefreshError(null);
+    }
+
+    try {
+      const result = await api.getTenantUsage(tenant);
+      if (requestId !== usageRequestRef.current) return;
+      usageLoadedRef.current = true;
+      setUsage(result);
+      setUsageLoadState("ready");
+      setUsageLoadError(null);
+      setUsageRefreshError(null);
+    } catch (error) {
+      if (requestId !== usageRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Could not load tenant usage.";
+      if (usageLoadedRef.current) {
+        setUsageRefreshError(message);
+      } else {
+        setUsageLoadState("error");
+        setUsageLoadError(message);
+      }
+    } finally {
+      if (requestId === usageRequestRef.current) setUsageLoading(false);
+    }
+  }, [api, tenant]);
+
   const load = useCallback(async () => {
-    const [f, m, u, s, b, v, a, c] = await Promise.allSettled([
+    void loadTenantUsage();
+    const [f, m, s, b, v, a, c] = await Promise.allSettled([
       api.getFeatures(),
       api.getMetricsSummary(),
-      api.getTenantUsage(tenant),
       api.listMemorySnippets(),
       api.listBackups(),
       api.getFleetVersion(),
@@ -107,7 +157,6 @@ export function PlatformAdminView({
     ]);
     if (f.status === "fulfilled") setFeatures(f.value.features);
     if (m.status === "fulfilled") setMetrics(m.value);
-    if (u.status === "fulfilled") setUsage(u.value);
     if (s.status === "fulfilled") {
       setSnippets(s.value.items);
       setSnippetsBlocked(false);
@@ -119,7 +168,7 @@ export function PlatformAdminView({
     if (v.status === "fulfilled") setVersion(v.value);
     if (a.status === "fulfilled") setActivity(a.value);
     setCurated(c.status === "fulfilled" ? c.value.templates : []);
-  }, [api, tenant]);
+  }, [api, loadTenantUsage]);
 
   useEffect(() => {
     void load();
@@ -314,18 +363,48 @@ export function PlatformAdminView({
           <h2 style={{ fontSize: 14, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
             <Database size={15} /> Tenant usage · {tenant}
           </h2>
-          {usage === null ? (
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading…</span>
-          ) : (
-            <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ fontSize: 12 }}>
-                Plan <b>{titleCase(usage.plan_tier)}</b> · status <b>{titleCase(usage.status)}</b>
+          {usage === null && usageLoadState === "loading" && (
+            <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading tenant usage…</span>
+          )}
+          {usage === null && usageLoadState === "error" && (
+            <StateBanner
+              kind="offline"
+              title="Couldn't load tenant usage"
+              detail={usageLoadError ?? "The Control Plane did not return a tenant usage summary."}
+              action={
+                <Button size="sm" disabled={usageLoading} onClick={() => void loadTenantUsage()}>
+                  {usageLoading ? "Retrying…" : "Retry"}
+                </Button>
+              }
+            />
+          )}
+          {usage !== null && (
+            <>
+              {usageLoading && (
+                <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>Refreshing tenant usage…</span>
+              )}
+              {usageRefreshError && (
+                <StateBanner
+                  kind="degraded"
+                  title="Couldn't refresh tenant usage"
+                  detail={`Showing the last confirmed summary. ${usageRefreshError}`}
+                  action={
+                    <Button size="sm" disabled={usageLoading} onClick={() => void loadTenantUsage()}>
+                      {usageLoading ? "Retrying…" : "Retry"}
+                    </Button>
+                  }
+                />
+              )}
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ fontSize: 12 }}>
+                  Plan <b>{titleCase(usage.plan_tier)}</b> · status <b>{titleCase(usage.status)}</b>
+                </div>
+                {usageBar("Devices", usage.usage.active_devices, usage.quotas.max_devices, usage.utilization_pct.devices)}
+                {usageBar("Streams", usage.usage.active_streams, usage.quotas.max_concurrent_streams, usage.utilization_pct.streams)}
+                {usageBar("Daily tasks", usage.usage.daily_tasks, usage.quotas.max_daily_tasks, usage.utilization_pct.daily_tasks)}
+                {usageBar("Memory chunks", usage.usage.memory_chunks, usage.quotas.max_memory_chunks, usage.utilization_pct.memory_chunks)}
               </div>
-              {usageBar("Devices", usage.usage.active_devices, usage.quotas.max_devices, usage.utilization_pct.devices)}
-              {usageBar("Streams", usage.usage.active_streams, usage.quotas.max_concurrent_streams, usage.utilization_pct.streams)}
-              {usageBar("Daily tasks", usage.usage.daily_tasks, usage.quotas.max_daily_tasks, usage.utilization_pct.daily_tasks)}
-              {usageBar("Memory chunks", usage.usage.memory_chunks, usage.quotas.max_memory_chunks, usage.utilization_pct.memory_chunks)}
-            </div>
+            </>
           )}
         </SurfaceCard>
 

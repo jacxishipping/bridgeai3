@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Play, Plus, Square, Terminal } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { DeviceRecord, TerminalSessionSummary } from "../types";
-import { Button, Chip, StatusBadge, SurfaceCard } from "../components/ui";
+import { Button, Chip, StateBanner, StatusBadge, SurfaceCard } from "../components/ui";
 import { SessionStatePanel, type SessionPhase } from "../components/SessionState";
 import { EmptyState } from "../components/EmptyState";
 
@@ -24,6 +24,10 @@ export function TerminalView({
 }) {
   const [deviceId, setDeviceId] = useState(devices[0]?.id ?? "local");
   const [sessions, setSessions] = useState<TerminalSessionSummary[]>([]);
+  const [sessionsLoadState, setSessionsLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [sessionsLoadError, setSessionsLoadError] = useState<string | null>(null);
+  const [sessionsRefreshError, setSessionsRefreshError] = useState<string | null>(null);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [outputLines, setOutputLines] = useState<string[]>([
     "AI Bridge Interactive PTY Terminal — select a node and open a session.",
@@ -36,18 +40,66 @@ export function TerminalView({
   const [attempts, setAttempts] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const termEndRef = useRef<HTMLDivElement>(null);
+  const selectedDeviceRef = useRef(deviceId);
+  const loadedSessionsDeviceRef = useRef<string | null>(null);
+  const sessionRequestRef = useRef(0);
 
   async function refreshSessions(targetDev: string) {
+    if (targetDev !== selectedDeviceRef.current) return;
+    const requestId = ++sessionRequestRef.current;
+    const hasConfirmedSessions = loadedSessionsDeviceRef.current === targetDev;
+    setSessionsLoading(true);
+    if (!hasConfirmedSessions) {
+      setSessions([]);
+      setSessionsLoadState("loading");
+      setSessionsLoadError(null);
+      setSessionsRefreshError(null);
+    }
+
     try {
       const list = await api.listTerminalSessions(targetDev);
+      if (requestId !== sessionRequestRef.current || targetDev !== selectedDeviceRef.current) return;
+      loadedSessionsDeviceRef.current = targetDev;
       setSessions(list);
+      setSessionsLoadState("ready");
+      setSessionsLoadError(null);
+      setSessionsRefreshError(null);
       if (list.length > 0 && !activeSessionId) {
         setActiveSessionId(list[0].session_id);
         setPhase("live");
       }
-    } catch {
-      setSessions([]);
+    } catch (error) {
+      if (requestId !== sessionRequestRef.current || targetDev !== selectedDeviceRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading terminal sessions.";
+      if (hasConfirmedSessions) {
+        setSessionsRefreshError(message);
+      } else {
+        setSessionsLoadState("error");
+        setSessionsLoadError(message);
+      }
+    } finally {
+      if (requestId === sessionRequestRef.current && targetDev === selectedDeviceRef.current) {
+        setSessionsLoading(false);
+      }
     }
+  }
+
+  function selectDevice(nextDeviceId: string) {
+    if (nextDeviceId === selectedDeviceRef.current) return;
+    selectedDeviceRef.current = nextDeviceId;
+    sessionRequestRef.current += 1;
+    loadedSessionsDeviceRef.current = null;
+    setDeviceId(nextDeviceId);
+    setSessions([]);
+    setActiveSessionId(null);
+    setSessionsLoadState("loading");
+    setSessionsLoadError(null);
+    setSessionsRefreshError(null);
+    setSessionsLoading(true);
+    setPhase("idle");
+    setFailReason(undefined);
+    setPolicyRule(undefined);
+    setAttempts(0);
   }
 
   /** Map an API failure to a named session state so the operator knows
@@ -70,6 +122,9 @@ export function TerminalView({
 
   useEffect(() => {
     void refreshSessions(deviceId);
+    return () => {
+      sessionRequestRef.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deviceId]);
 
@@ -226,10 +281,7 @@ export function TerminalView({
             className="field mono"
             style={{ width: 230 }}
             value={deviceId}
-            onChange={(e) => {
-              setDeviceId(e.target.value);
-              setActiveSessionId(null);
-            }}
+            onChange={(e) => selectDevice(e.target.value)}
           >
             <option value="local">local (Control Plane Host)</option>
             {devices.map((d) => (
@@ -261,9 +313,41 @@ export function TerminalView({
             </Chip>
           ))}
         </div>
+        {sessionsLoadState === "loading" && (
+          <div role="status" style={{ flexBasis: "100%", display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
+            <span>Loading sessions…</span>
+            <div className="skel" style={{ height: 12, width: 96, borderRadius: 6 }} />
+          </div>
+        )}
+        {sessionsLoadState === "ready" && sessionsLoading && (
+          <div role="status" style={{ flexBasis: "100%", display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
+            <span>Refreshing sessions…</span>
+            <div className="skel" style={{ height: 12, width: 96, borderRadius: 6 }} />
+          </div>
+        )}
+        {sessionsLoadState === "error" && (
+          <div style={{ flexBasis: "100%" }}>
+            <StateBanner
+              kind="offline"
+              title="Couldn't load terminal sessions"
+              detail={sessionsLoadError ?? "The Control Plane did not return a usable session list."}
+              action={<Button size="sm" disabled={sessionsLoading} onClick={() => void refreshSessions(deviceId)}>Retry</Button>}
+            />
+          </div>
+        )}
+        {sessionsRefreshError && sessionsLoadState === "ready" && (
+          <div style={{ flexBasis: "100%" }}>
+            <StateBanner
+              kind="degraded"
+              title="Couldn't refresh terminal sessions"
+              detail={`Showing the last confirmed session list. ${sessionsRefreshError}`}
+              action={<Button size="sm" disabled={sessionsLoading} onClick={() => void refreshSessions(deviceId)}>{sessionsLoading ? "Retrying…" : "Retry"}</Button>}
+            />
+          </div>
+        )}
       </SurfaceCard>
 
-      {devices.length === 0 && !activeSessionId ? (
+      {!activeSessionId && sessionsLoadState !== "ready" ? null : devices.length === 0 && !activeSessionId ? (
         <EmptyState
           title="No devices enrolled"
           detail="A PTY session runs on an enrolled device. Install the agent on a machine you want a shell on, then pick it from the device list."

@@ -138,6 +138,11 @@ def test_control_plane_workflows_api(tmp_path):
     assert len(templates) >= 3
     assert any("web_navigation" in t["id"] for t in templates)
 
+    # An empty execution history is a successful empty array, not a missing response.
+    empty_wf_list = client.get("/api/workflows", headers={"X-Admin-Token": admin_token})
+    assert empty_wf_list.status_code == 200, empty_wf_list.text
+    assert empty_wf_list.json() == []
+
     # 2. Submit workflow
     wf_payload = {
         "name": "E2E Automated Health Check",
@@ -174,4 +179,3 @@ def test_control_plane_workflows_api(tmp_path):
     wf_list = client.get("/api/workflows", headers={"X-Admin-Token": admin_token}).json()
     assert len(wf_list) >= 1
     assert wf_list[0]["id"] == wf_id
-

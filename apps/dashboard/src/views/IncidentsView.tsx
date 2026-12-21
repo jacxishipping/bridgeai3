@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../api";
 import type { Density, DeviceRecord, IncidentInboxResponse, IncidentRecord } from "../types";
 import { DataTable, type Column } from "../components/DataTable";
 import { EmptyState } from "../components/EmptyState";
-import { Button, SurfaceCard, UnderlineTabs } from "../components/ui";
+import { Button, StateBanner, SurfaceCard, UnderlineTabs } from "../components/ui";
 import { fmtDateTime, titleCase } from "../lib/format";
 
 type Tab = "open" | "resolved";
@@ -16,6 +16,11 @@ type Tab = "open" | "resolved";
 export function IncidentsView({
   api,
   inbox,
+  inboxLoadState,
+  inboxLoadError,
+  inboxRefreshError,
+  inboxLoading,
+  onRetryInbox,
   density,
   onRefresh,
   onToast,
@@ -24,6 +29,11 @@ export function IncidentsView({
 }: {
   api: ApiClient;
   inbox: IncidentInboxResponse | null;
+  inboxLoadState: "loading" | "ready" | "error";
+  inboxLoadError: string | null;
+  inboxRefreshError: string | null;
+  inboxLoading: boolean;
+  onRetryInbox: () => Promise<void>;
   density: Density;
   onRefresh: () => void;
   onToast: (msg: string) => void;
@@ -34,16 +44,42 @@ export function IncidentsView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [includeResolved, setIncludeResolved] = useState(false);
   const [extra, setExtra] = useState<IncidentRecord[] | null>(null);
+  const [resolvedLoadState, setResolvedLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [resolvedLoadError, setResolvedLoadError] = useState<string | null>(null);
+  const [resolvedRefreshError, setResolvedRefreshError] = useState<string | null>(null);
+  const [resolvedLoading, setResolvedLoading] = useState(false);
+  const resolvedRequestRef = useRef(0);
 
   const loadResolved = useCallback(async () => {
+    const requestId = ++resolvedRequestRef.current;
+    const hasConfirmedHistory = includeResolved;
+    setResolvedLoading(true);
+    if (!hasConfirmedHistory) {
+      setResolvedLoadState("loading");
+      setResolvedLoadError(null);
+      setResolvedRefreshError(null);
+    }
     try {
       const res = await api.listIncidents(true);
+      if (requestId !== resolvedRequestRef.current) return;
       setExtra(res.items ?? []);
       setIncludeResolved(true);
+      setResolvedLoadState("ready");
+      setResolvedLoadError(null);
+      setResolvedRefreshError(null);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not load resolved incidents");
+      if (requestId !== resolvedRequestRef.current) return;
+      const message = err instanceof Error ? err.message : "Could not load incident history.";
+      if (includeResolved) {
+        setResolvedRefreshError(message);
+      } else {
+        setResolvedLoadState("error");
+        setResolvedLoadError(message);
+      }
+    } finally {
+      if (requestId === resolvedRequestRef.current) setResolvedLoading(false);
     }
-  }, [api, onToast]);
+  }, [api, includeResolved]);
 
   const act = useCallback(
     async (row: IncidentRecord, action: "ack" | "resolve" | "reopen") => {
@@ -68,14 +104,16 @@ export function IncidentsView({
     [api, onToast, onRefresh, includeResolved, loadResolved],
   );
 
-  const source = extra ?? inbox?.items ?? [];
+  const source = tab === "resolved" ? extra ?? [] : inbox?.items ?? [];
   const rows = useMemo(
     () => (tab === "open" ? source.filter((i) => i.status !== "resolved") : source),
     [source, tab],
   );
 
-  const counts = inbox?.counts ?? {};
-  const openCount = inbox?.count ?? 0;
+  const counts = inboxLoadState === "ready" ? inbox?.counts ?? {} : {};
+  const openCount = inboxLoadState === "ready" && inbox ? inbox.count : null;
+  const currentLoadState = tab === "open" ? inboxLoadState : resolvedLoadState === "idle" ? "loading" : resolvedLoadState;
+  const currentLoading = tab === "open" ? inboxLoading : resolvedLoading;
 
   const columns: Column<IncidentRecord>[] = useMemo(
     () => [
@@ -221,8 +259,8 @@ export function IncidentsView({
           </p>
         </div>
         <div className="link-stat-value mono">
-          <span className={`lamp ${openCount > 0 ? "lamp-warn" : "lamp-ok"}`} aria-hidden="true" />
-          {openCount} open · {counts.high ?? 0} high · {counts.medium ?? 0} medium
+          <span className={`lamp ${openCount === null ? "" : openCount > 0 ? "lamp-warn" : "lamp-ok"}`} aria-hidden="true" />
+          {openCount ?? "—"} open · {inboxLoadState === "ready" ? counts.high ?? 0 : "—"} high · {inboxLoadState === "ready" ? counts.medium ?? 0 : "—"} medium
         </div>
       </div>
 
@@ -231,13 +269,43 @@ export function IncidentsView({
           value={tab}
           onChange={(next) => {
             setTab(next);
-            if (next === "resolved" && !includeResolved) void loadResolved();
+            if (next === "resolved" && !includeResolved && resolvedLoadState !== "loading") void loadResolved();
           }}
           tabs={[
-            { id: "open", label: `Open (${openCount})` },
+            { id: "open", label: `Open (${openCount ?? "—"})` },
             { id: "resolved", label: "All" },
           ]}
         />
+        {inboxLoadState === "ready" && inboxRefreshError && (
+          <div style={{ padding: "12px 16px 0" }}>
+            <StateBanner
+              kind="degraded"
+              title="Couldn't refresh the incident inbox"
+              detail={`Showing the last confirmed incident inbox. ${inboxRefreshError}`}
+              action={<Button size="sm" disabled={inboxLoading} onClick={() => void onRetryInbox()}>{inboxLoading ? "Refreshing…" : "Retry"}</Button>}
+            />
+          </div>
+        )}
+        {tab === "resolved" && inboxLoadState === "error" && (
+          <div style={{ padding: "12px 16px 0" }}>
+            <StateBanner
+              kind="offline"
+              title="Couldn't load current incident counts"
+              detail={inboxLoadError ?? "The incident inbox did not return data."}
+              action={<Button size="sm" disabled={inboxLoading} onClick={() => void onRetryInbox()}>{inboxLoading ? "Retrying…" : "Retry inbox"}</Button>}
+            />
+          </div>
+        )}
+        {tab === "resolved" && resolvedLoadState === "ready" && resolvedRefreshError && (
+          <div style={{ padding: "12px 16px 0" }}>
+            <StateBanner
+              kind="degraded"
+              title="Couldn't refresh incident history"
+              detail={`Showing the last confirmed history. ${resolvedRefreshError}`}
+              action={<Button size="sm" disabled={resolvedLoading} onClick={() => void loadResolved()}>{resolvedLoading ? "Refreshing…" : "Retry"}</Button>}
+            />
+          </div>
+        )}
         <DataTable
           columns={columns}
           rows={rows}
@@ -250,37 +318,71 @@ export function IncidentsView({
           }
           toolbar={
             <>
-              <Button size="sm" variant="ghost" onClick={onRefresh}>
-                Refresh
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={currentLoading}
+                onClick={() => {
+                  onRefresh();
+                  if (tab === "resolved" && includeResolved) void loadResolved();
+                }}
+              >
+                {currentLoading ? "Refreshing…" : "Refresh"}
               </Button>
               <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                {rows.length} shown
+                {currentLoadState === "ready" ? `${rows.length} shown` : currentLoadState === "error" ? "Unavailable" : "Loading…"}
               </span>
             </>
           }
-          emptyState={
-            <EmptyState
-              title={tab === "open" ? "Nothing open" : "No incidents recorded"}
-              detail={
-                tab === "open"
-                  ? "Every incident has been acknowledged or resolved. New ones land here as tasks fail, devices go offline, or approvals expire."
-                  : "This tenant has no incident history yet. They are recorded the first time a task fails, a device drops, or an approval expires unused."
-              }
-              action={
-                tab === "open" ? (
+          emptyState={tab === "open" ? (
+            inboxLoadState === "loading" ? (
+              <div role="status" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 8 }}>
+                <span style={{ color: "var(--text-muted)" }}>Loading incident inbox…</span>
+                <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+              </div>
+            ) : inboxLoadState === "error" ? (
+              <StateBanner
+                kind="offline"
+                title="Couldn't load the incident inbox"
+                detail={inboxLoadError ?? "The incident inbox did not return data."}
+                action={<Button size="sm" disabled={inboxLoading} onClick={() => void onRetryInbox()}>{inboxLoading ? "Retrying…" : "Retry"}</Button>}
+              />
+            ) : (
+              <EmptyState
+                title="Nothing open"
+                detail="Every incident has been acknowledged or resolved. New ones land here as tasks fail, devices go offline, or approvals expire."
+                action={
                   <Button
                     size="sm"
                     onClick={() => {
                       setTab("resolved");
-                      if (!includeResolved) void loadResolved();
+                      if (!includeResolved && resolvedLoadState !== "loading") void loadResolved();
                     }}
                   >
                     Show history
                   </Button>
-                ) : undefined
-              }
+                }
+              />
+            )
+          ) : resolvedLoadState === "ready" ? (
+            <EmptyState
+              title="No incidents recorded"
+              detail="This tenant has no incident history yet. Incidents are recorded when tasks fail, devices go offline, or approvals expire unused."
+              action={<Button size="sm" variant="ghost" disabled={resolvedLoading} onClick={() => void loadResolved()}>{resolvedLoading ? "Refreshing…" : "Refresh history"}</Button>}
             />
-          }
+          ) : resolvedLoadState === "error" ? (
+            <StateBanner
+              kind="offline"
+              title="Couldn't load incident history"
+              detail={resolvedLoadError ?? "The Control Plane did not return incident history."}
+              action={<Button size="sm" disabled={resolvedLoading} onClick={() => void loadResolved()}>{resolvedLoading ? "Retrying…" : "Retry"}</Button>}
+            />
+          ) : (
+            <div role="status" style={{ padding: 24, display: "flex", flexDirection: "column", gap: 8 }}>
+              <span style={{ color: "var(--text-muted)" }}>Loading incident history…</span>
+              <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+            </div>
+          )}
         />
       </SurfaceCard>
     </div>
