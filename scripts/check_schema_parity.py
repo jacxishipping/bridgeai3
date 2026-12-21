@@ -79,7 +79,8 @@ def _canonical_default(raw: object) -> str:
     PostgreSQL renders defaults with casts (``'1'::integer``,
     ``''::text``) and serial defaults as ``nextval(...)``; SQLite stores
     the literal as written. Strip casts, drop nextval (a serial artifact
-    whose SQLite twin is "no default"), and compare the rest verbatim.
+    whose SQLite twin is "no default"), normalize bare boolean literals
+    to SQLite's integer representation, and compare other values verbatim.
     """
     if raw is None:
         return ""
@@ -93,6 +94,8 @@ def _canonical_default(raw: object) -> str:
     squashed = re.sub(r"\s+", "", out).lower()
     if squashed in ("strftime('%s','now')", "extract(epochfromnow())"):
         return "epoch_now()"
+    if re.fullmatch(r"(?i:true|false)", out):
+        return "1" if out.lower() == "true" else "0"
     return out
 
 

@@ -281,6 +281,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config xvfb x11-xserver-utils \
             libx11-dev libxext-dev libxdamage-dev libxfixes-dev libxtst-dev \
+            libpulse-dev libopus-dev libxrandr-dev \
             libx264-dev libwebsockets-dev libavcodec-dev libavutil-dev libswscale-dev
           make -C .run/screen-relay-src -j"$(nproc)" relay-engine
           mkdir -p ~/.ai-bridge/bin
