@@ -742,7 +742,11 @@ public sealed class ControlPlaneClient : IDisposable
                     var taskId = taskEl.GetProperty("id").GetString() ?? "";
                     var tool = taskEl.GetProperty("tool").GetString() ?? "";
                     var argsJson = taskEl.TryGetProperty("args_json", out var aEl) ? aEl.GetString() ?? "{}" : "{}";
-                    int? epoch = taskEl.TryGetProperty("epoch", out var epEl) && epEl.TryGetInt32(out var ep) ? ep : null;
+                    if (!taskEl.TryGetProperty("epoch", out var epEl) || !epEl.TryGetInt32(out var epoch))
+                    {
+                        LogMessage?.Invoke("err", $"Claimed task {taskId} has no valid execution epoch; refusing unfenced execution.");
+                        continue;
+                    }
 
                     await ExecuteClaimedTaskAsync(baseUrl, token, config, taskId, tool, argsJson, epoch, ct);
                 }
@@ -769,7 +773,7 @@ public sealed class ControlPlaneClient : IDisposable
         string taskId,
         string tool,
         string argsJson,
-        int? epoch,
+        int epoch,
         CancellationToken outerCt)
     {
         LogMessage?.Invoke("info", $"Executing task {taskId}: {tool}");
@@ -892,14 +896,12 @@ public sealed class ControlPlaneClient : IDisposable
         string taskId,
         string status,
         string resultJson,
-        int? epoch,
+        int epoch,
         CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/agent/tasks/{taskId}/result");
         req.Headers.Add("X-Device-Token", token);
-        var payload = epoch.HasValue
-            ? JsonSerializer.Serialize(new { status, result = resultJson, epoch = epoch.Value })
-            : JsonSerializer.Serialize(new { status, result = resultJson });
+        var payload = JsonSerializer.Serialize(new { status, result = resultJson, epoch });
         req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var resp = await _http.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();

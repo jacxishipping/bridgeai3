@@ -28,7 +28,8 @@ class BoundedStepExecutor:
 
     The capacity semaphore is acquired before queuing work, so the executor's
     internal queue cannot grow beyond the configured active-step bound. Device
-    locks are process-local; the remote task queue retains its own device lease.
+    lanes are process-local; run_ready_dag can add a shared database lock when
+    workflows execute against a multi-worker PostgreSQL deployment.
     """
 
     def __init__(self, max_workers: int | None = None) -> None:
@@ -124,13 +125,15 @@ def run_ready_dag(
     entry_factory: Callable[[int, dict[str, Any], str, str | None], dict[str, Any]] | None = None,
     device_for_step: Callable[[dict[str, Any]], str | None] | None = None,
     executor: BoundedStepExecutor | None = None,
+    shared_device_lock: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     """Execute dependency-ready steps with bounded, per-device concurrency.
 
     ``prepare_step`` is called by the coordinator, never by a worker. Approval
     gates can therefore stop scheduling at a workflow-wide barrier. ``persist``
     is also coordinator-only; workers return their result and do not race to
-    overwrite the shared workflow checkpoint.
+    overwrite the shared workflow checkpoint. ``shared_device_lock``, when
+    supplied, adds cross-process serialization around each device's action.
     """
     executor = executor or WORKFLOW_STEP_EXECUTOR
     prepare_step = prepare_step or (lambda _idx, _step: None)
@@ -138,7 +141,6 @@ def run_ready_dag(
     device_for_step = device_for_step or (lambda step: str(step.get("device_id") or "local"))
     steps_by_id = {str(step["step_id"]): step for step in steps}
     order = topological_order(steps)
-    topo_rank = {str(steps[index]["step_id"]): rank for rank, index in enumerate(order)}
     result_by_step: dict[str, dict[str, Any]] = {}
 
     def result_step_id(result: dict[str, Any]) -> str | None:
@@ -188,6 +190,17 @@ def run_ready_dag(
         }
 
     make_entry = entry_factory or default_entry
+
+    def execute_with_shared_lock(
+        device_id: str,
+        function: Callable[[], Any],
+        *,
+        already_held: bool = False,
+    ) -> Any:
+        if shared_device_lock is None or already_held:
+            return function()
+        with shared_device_lock(device_id):
+            return function()
 
     def checkpoint() -> None:
         entries = ordered_results()
@@ -360,11 +373,23 @@ def run_ready_dag(
             result_by_step[step_id] = running_entry
             checkpoint()
             snapshot = ordered_results()
-            run = lambda i=index, st=step, entry=dict(running_entry), token=prepared[step_id], snap=snapshot: execute_step(i, st, entry, token, snap)
+
+            def run(
+                i=index,
+                st=step,
+                entry=dict(running_entry),
+                token=prepared[step_id],
+                snap=snapshot,
+            ):
+                return execute_step(i, st, entry, token, snap)
 
             if executor.is_worker_thread():
                 try:
-                    result = executor.run_inline(device_id, run)
+                    inherited_lock = executor.current_worker_device() == device_id
+                    result = executor.run_inline(
+                        device_id,
+                        lambda: execute_with_shared_lock(device_id, run, already_held=inherited_lock),
+                    )
                     if not isinstance(result, dict):
                         raise TypeError("Workflow step executor must return an object result.")
                     result_by_step[step_id] = dict(result)
@@ -377,7 +402,7 @@ def run_ready_dag(
                 submitted = True
                 break
 
-            future = executor.try_submit(device_id, run)
+            future = executor.try_submit(device_id, lambda: execute_with_shared_lock(device_id, run))
             if future is None:
                 # No checkpoint should be left as running for a step that
                 # never entered the executor.

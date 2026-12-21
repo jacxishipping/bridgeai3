@@ -92,10 +92,11 @@ def test_live_vision_v1_endpoints_and_validation(tmp_path, monkeypatch):
     assert st0.status_code == 200
     assert st0.json()["status"] == "not_running"
 
-    # Starting without Gemini API key returns clear 409
+    # Starting without a Gemini API key returns a machine-readable capability precondition.
     no_key = client.post(f"/api/v1/sessions/{sid}/live-vision", headers=hdr, json={"instruction": "Watch logs"})
-    assert no_key.status_code == 409
-    assert "Gemini API key" in no_key.json()["detail"]
+    assert no_key.status_code == 428
+    assert no_key.json()["detail"]["code"] == "gemini_key_missing"
+    assert "Gemini API key" in no_key.json()["detail"]["message"]
 
     # With stubbed live_vision.start/stop, verify full lifecycle
     monkeypatch.setenv("AI_BRIDGE_GEMINI_API_KEY", "test-key-123")
@@ -118,4 +119,3 @@ def test_live_vision_v1_endpoints_and_validation(tmp_path, monkeypatch):
 
     stopped = client.delete(f"/api/v1/sessions/{sid}/live-vision", headers=hdr)
     assert stopped.status_code == 200
-

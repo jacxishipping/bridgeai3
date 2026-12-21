@@ -427,7 +427,10 @@ def execute_agent(
     tools_spec = build_tool_specs(tool_format="openai")
     if allowed_tools and isinstance(allowed_tools, list) and len(allowed_tools) > 0:
         tools_spec = [t for t in tools_spec if t.get("function", {}).get("name") in allowed_tools]
-    tools_spec.extend(_AGENT_NATIVE_TOOLS)
+        native_tools = [t for t in _AGENT_NATIVE_TOOLS if t.get("function", {}).get("name") in allowed_tools]
+    else:
+        native_tools = _AGENT_NATIVE_TOOLS
+    tools_spec.extend(native_tools)
 
     # 2. External MCP tools
     mcp_dispatch_map: dict[str, tuple[dict[str, Any], str]] = {}
@@ -678,7 +681,7 @@ def execute_agent(
                             from .workflow_dag import WorkflowDAGError, normalize_workflow_steps, topological_order
                             try:
                                 wf_steps = normalize_workflow_steps(wf_steps_raw)
-                                wf_order = topological_order(wf_steps)
+                                topological_order(wf_steps)
                                 # The custom-agent tool currently has no retry option; persist
                                 # the same zero-retry policy its inline runner actually uses.
                                 max_retries = 0
@@ -756,6 +759,7 @@ def execute_agent(
                                     execute_step=wf_execute,
                                     entry_factory=wf_entry,
                                     device_for_step=lambda step: str(step.get("device_id") or wf_dev),
+                                    shared_device_lock=getattr(conn, "device_advisory_lock", None),
                                 )
                                 wf_results = run_result["results"]
                                 wf_err = run_result["error"]
@@ -1008,6 +1012,21 @@ class AgentRunner:
             # Temporarily ensure the role agent can run even if disabled for scheduled ticks.
             agent_dict = dict(t_row)
             agent_dict["enabled"] = 1
+            task_device_id = str(task.get("device_id") or "").strip()
+            if task_device_id:
+                device_row = self._conn.execute(
+                    "SELECT id FROM devices WHERE id=? AND tenant=? AND revoked=0",
+                    (task_device_id, str(task.get("tenant") or "default")),
+                ).fetchone()
+                if device_row is None:
+                    raise RuntimeError("Queued role task device is unavailable in this tenant.")
+                try:
+                    configured_devices = json.loads(agent_dict.get("device_ids_json") or "[]")
+                except Exception:
+                    configured_devices = []
+                if configured_devices and task_device_id not in configured_devices:
+                    raise RuntimeError("Queued role task device is not bound to this agent.")
+                agent_dict["device_ids_json"] = json.dumps([task_device_id])
             result = execute_agent(self._conn, agent_dict, self._tool_executor, user_prompt=prompt, _depth=1)
             payload = {
                 "ok": True,
@@ -1557,7 +1576,11 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
                 "UPDATE agent_runs SET status='completed', finished_at=?, duration_ms=?, response=?, steps_json=? WHERE id=?",
                 (finished, int((finished - started) * 1000), str(res.get("response") or "")[:20000], json.dumps(res.get("steps") or [], default=str), run_id),
             )
-            conn.execute("UPDATE custom_agents SET run_count=run_count+1, last_run_at=?, last_result=?, updated_at=? WHERE id=? AND tenant=?", (finished, str(res.get("response") or "")[:4000], finished, agent_id, tenant))
+            conn.execute(
+                "UPDATE custom_agents SET run_count=run_count+1, last_run_at=?, last_result=?, updated_at=? "
+                "WHERE id=? AND tenant=?",
+                (finished, str(res.get("response") or "")[:4000], finished, agent_id, tenant),
+            )
             conn.commit()
             audit(actor, "", "ask_custom_agent", {"agent_id": agent_id, "prompt": body.prompt[:500]}, "allowed", tenant=tenant)
             return {"ok": True, "run_id": run_id, **res}

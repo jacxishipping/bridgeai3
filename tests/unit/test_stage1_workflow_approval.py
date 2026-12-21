@@ -7,7 +7,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 from ai_bridge.control.app import create_app
@@ -109,6 +108,41 @@ def test_workflow_route_rejects_cross_tenant_and_reused_approval(monkeypatch, tm
         "SELECT value FROM settings WHERE key=?",
         ("workflow_approval_binding.approval-other-tenant",),
     ).fetchone() is None
+
+
+def test_workflow_approval_does_not_replace_tier4_step_approval(monkeypatch, tmp_path):
+    client, app = make_client(monkeypatch, tmp_path)
+    conn = app.state.conn
+    add_approved_workflow_approval(conn, "approval-tier4")
+
+    response = client.post(
+        "/api/workflows",
+        json={
+            "name": "tier4 requires its own approval",
+            "steps": [{"action": "write_pc_file", "args": {"path": "blocked.txt", "content": "x"}}],
+            "workflow_approval_id": "approval-tier4",
+        },
+        headers={"X-Admin-Token": ADMIN},
+    )
+    assert response.status_code == 200, response.text
+    workflow_id = response.json()["workflow_id"]
+
+    deadline = time.time() + 3
+    workflow = None
+    while time.time() < deadline:
+        workflow = conn.execute(
+            "SELECT status FROM workflows WHERE id=?", (workflow_id,)
+        ).fetchone()
+        if workflow and workflow["status"] == "waiting_approval":
+            break
+        time.sleep(0.05)
+
+    assert workflow is not None and workflow["status"] == "waiting_approval"
+    pending = conn.execute(
+        "SELECT tool, status FROM approvals WHERE tenant='default' AND tool='write_pc_file'"
+    ).fetchone()
+    assert pending is not None
+    assert pending["status"] == "pending"
 
 
 def test_workflow_approval_binding_rolls_back_with_failed_creation(monkeypatch, tmp_path):

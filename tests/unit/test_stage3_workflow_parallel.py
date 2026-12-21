@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import json
 import threading
 import time
-import json
 
 from ai_bridge.control.workflow_runtime import BoundedStepExecutor, configured_max_parallel_steps, run_ready_dag
 
@@ -37,6 +38,62 @@ def test_configured_parallel_limit_is_bounded():
     assert configured_max_parallel_steps("99") == 8
     assert configured_max_parallel_steps("0") == 1
     assert configured_max_parallel_steps("invalid") == 4
+
+
+def test_shared_device_lock_serializes_steps_across_executors():
+    locks = {}
+    locks_guard = threading.Lock()
+
+    @contextlib.contextmanager
+    def shared_device_lock(device_id):
+        with locks_guard:
+            lock = locks.setdefault(device_id, threading.Lock())
+        with lock:
+            yield
+
+    first_entered = threading.Event()
+    second_entered = threading.Event()
+    release_first = threading.Event()
+    outcomes = {}
+
+    def run(executor, step_id, execute):
+        outcomes[step_id] = _run(
+            [{"step_id": step_id, "depends_on": [], "device_id": "same-device"}],
+            execute,
+            executor=executor,
+            shared_device_lock=shared_device_lock,
+        )
+
+    def first_execute(_index, _step, entry, _prepared, _snapshot):
+        first_entered.set()
+        assert release_first.wait(3)
+        return {**entry, "status": "completed", "error": None}
+
+    def second_execute(_index, _step, entry, _prepared, _snapshot):
+        second_entered.set()
+        return {**entry, "status": "completed", "error": None}
+
+    first_executor = BoundedStepExecutor(max_workers=1)
+    second_executor = BoundedStepExecutor(max_workers=1)
+    first_thread = threading.Thread(target=run, args=(first_executor, "first", first_execute))
+    second_thread = threading.Thread(target=run, args=(second_executor, "second", second_execute))
+    try:
+        first_thread.start()
+        assert first_entered.wait(2)
+        second_thread.start()
+        assert not second_entered.wait(0.1)
+        release_first.set()
+        assert second_entered.wait(2)
+        first_thread.join(2)
+        second_thread.join(2)
+        assert not first_thread.is_alive()
+        assert not second_thread.is_alive()
+        assert outcomes["first"]["ok"]
+        assert outcomes["second"]["ok"]
+    finally:
+        release_first.set()
+        first_executor.shutdown()
+        second_executor.shutdown()
 
 
 def test_executor_enforces_global_and_per_device_limits():
@@ -242,6 +299,63 @@ def test_pause_during_preparation_prevents_dispatch():
     assert result_holder["result"]["status"] == "paused"
     assert executed == []
     assert result_holder["result"]["results"] == []
+
+
+def test_immediate_resume_does_not_replay_an_in_flight_workflow_step(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from ai_bridge.control import app as app_module
+    from ai_bridge.control.app import create_app
+
+    admin_token = "workflow-pause-resume-test"
+    app = create_app(admin_token=admin_token, db_path=tmp_path / "pause-resume.db")
+    client = TestClient(app, raise_server_exceptions=False)
+    first_started = threading.Event()
+    release_first = threading.Event()
+    call_count = 0
+    call_guard = threading.Lock()
+
+    def fake_dispatch(tool, _args, **_kwargs):
+        nonlocal call_count
+        with call_guard:
+            call_count += 1
+            current = call_count
+        if current == 1:
+            first_started.set()
+            assert release_first.wait(4)
+        return {"tool": tool, "call": current}
+
+    monkeypatch.setattr(app_module, "dispatch", fake_dispatch)
+    headers = {"X-Admin-Token": admin_token}
+    created = client.post(
+        "/api/workflows",
+        json={"name": "pause/resume race", "steps": [{"action": "list_devices", "args": {}}]},
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    workflow_id = created.json()["workflow_id"]
+    assert first_started.wait(3)
+
+    paused = client.post(f"/api/workflows/{workflow_id}/pause", headers=headers)
+    assert paused.status_code == 200, paused.text
+    resumed = client.post(f"/api/workflows/{workflow_id}/resume", headers=headers)
+    assert resumed.status_code == 200, resumed.text
+    release_first.set()
+
+    deadline = time.time() + 5
+    row = None
+    while time.time() < deadline:
+        row = app.state.conn.execute(
+            "SELECT status FROM workflows WHERE id=?", (workflow_id,)
+        ).fetchone()
+        if row and row["status"] in {"completed", "failed"}:
+            break
+        time.sleep(0.03)
+
+    assert row is not None and row["status"] == "completed"
+    assert call_count == 1
+    client.close()
+    app.state.conn.close()
 
 
 def test_stop_on_failure_drains_active_work_blocks_descendants_and_skips_unstarted_independent_steps():

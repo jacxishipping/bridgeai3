@@ -64,13 +64,9 @@ def create_devices_router(ctx: ControlContext) -> APIRouter:
         explicit_unrestricted = body.unrestricted is True or bool(
             policy_dict and (policy_dict.get("unrestricted") or policy_dict.get("allow_full_pc_access"))
         )
-        # Project default: a Linux device enrolled without an explicit policy
-        # gets the unrestricted server policy (no tier/write/approval gates).
-        # Callers can opt out per request with `unrestricted: false` or by
-        # supplying their own policy dict.
-        is_linux = (body.os or "").strip().lower().startswith("linux")
-        linux_default_unrestricted = is_linux and not policy_dict and body.unrestricted is not False
-        grant_unrestricted = explicit_unrestricted or linux_default_unrestricted
+        # Unrestricted access is never inferred from the device OS or an
+        # otherwise-default enrollment; an admin must explicitly request it.
+        grant_unrestricted = explicit_unrestricted
         if grant_unrestricted:
             initial_policy = json.dumps(
                 {
@@ -86,7 +82,7 @@ def create_devices_router(ctx: ControlContext) -> APIRouter:
                     "max_tier_unattended": 4,
                     "allowed_apps": ["*"],
                     "allowed_services": ["*"],
-                    "note": "Unrestricted Linux Server Policy (Auto-configured on enrollment)",
+                    "note": "Explicit unrestricted policy granted on enrollment",
                 }
             )
         elif policy_dict and policy_dict:

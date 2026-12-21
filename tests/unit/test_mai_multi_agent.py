@@ -266,3 +266,43 @@ def test_tag_task_args_lineage():
     assert tagged["_step_index"] == 2
     assert tagged["_profile"] == "code"
     assert tagged["_mode"] == "gated"
+
+
+def test_supervisor_recovery_and_handoff_status_are_tenant_scoped(tmp_path):
+    admin = "adm-tenant-scope"
+    app = create_app(admin_token=admin, db_path=tmp_path / "tenant-scope.db")
+    client = TestClient(app)
+    now = time.time()
+    app.state.conn.execute(
+        "INSERT INTO tasks (id, device_id, tenant, tool, args_json, tier, status, created_at, updated_at, handoff_id) "
+        "VALUES ('tenant-b-failed', 'device-b', 'tenant-b', 'git_status', ?, 1, 'failed', ?, ?, 'handoff-b')",
+        (json.dumps({"_role": "developer", "_handoff_id": "handoff-b"}), now, now),
+    )
+    app.state.conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?)",
+        ("handoff.blackboard.handoff-b", json.dumps({"steps": {}, "shared": {"secret": "tenant-b"}})),
+    )
+    app.state.conn.commit()
+    headers = {"X-Admin-Token": admin}
+
+    recovery = client.post(
+        "/api/supervisor/recover", json={"role": "developer"}, headers=headers
+    )
+    assert recovery.status_code == 200, recovery.text
+    assert recovery.json()["count"] == 0
+    assert app.state.conn.execute(
+        "SELECT status FROM tasks WHERE id='tenant-b-failed'"
+    ).fetchone()["status"] == "failed"
+
+    hidden = client.get("/api/supervisor/handoffs/handoff-b", headers=headers)
+    assert hidden.status_code == 200, hidden.text
+    assert hidden.json()["status"] == "not_found"
+    assert hidden.json()["tasks"] == []
+    assert hidden.json()["blackboard"] == {"steps": {}, "shared": {}}
+
+    visible = client.get(
+        "/api/supervisor/handoffs/handoff-b?tenant=tenant-b", headers=headers
+    )
+    assert visible.status_code == 200, visible.text
+    assert visible.json()["count"] == 1
+    assert visible.json()["blackboard"]["shared"]["secret"] == "tenant-b"

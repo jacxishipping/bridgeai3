@@ -762,6 +762,69 @@ class PostgresConnection:
                 self._conn.rollback()
                 raise
 
+    @contextlib.contextmanager
+    def device_advisory_lock(self, device_id: str):
+        """Serialize a device's workflow steps across PostgreSQL workers.
+
+        A session-level advisory lock is held on a dedicated pooled connection,
+        separate from workflow DB operations that may commit their own work.
+        Closing a broken connection releases any lock still held by PostgreSQL.
+        """
+        lock_name = f"ai_bridge:workflow_device:{str(device_id or 'local').strip() or 'local'}"
+        lock_key = int.from_bytes(hashlib.sha256(lock_name.encode("utf-8")).digest()[:8], "big", signed=True)
+
+        if self._pool is not None:
+            with self._pool.connection() as pg_conn:
+                cursor = pg_conn.cursor()
+                try:
+                    cursor.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+                    pg_conn.commit()
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        pg_conn.close()
+                    raise
+                try:
+                    yield
+                finally:
+                    try:
+                        cursor.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+                        unlocked = cursor.fetchone()
+                        pg_conn.commit()
+                        if not unlocked or not unlocked[0]:
+                            raise RuntimeError("PostgreSQL device advisory lock was not held during release.")
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            pg_conn.close()
+                        raise
+            return
+
+        with self._lock:
+            self._ensure_conn()
+            pg_conn = self._conn
+            cursor = pg_conn.cursor()
+            try:
+                cursor.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+                pg_conn.commit()
+            except Exception:
+                with contextlib.suppress(Exception):
+                    pg_conn.close()
+                self._conn = None
+                raise
+            try:
+                yield
+            finally:
+                try:
+                    cursor.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+                    unlocked = cursor.fetchone()
+                    pg_conn.commit()
+                    if not unlocked or not unlocked[0]:
+                        raise RuntimeError("PostgreSQL device advisory lock was not held during release.")
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        pg_conn.close()
+                    self._conn = None
+                    raise
+
     def _ensure_conn(self) -> None:
         if self._conn is None or getattr(self._conn, "closed", False) or getattr(self._conn, "broken", False):
             import psycopg
@@ -1391,12 +1454,13 @@ def prune_terminal_tasks(conn: Any, *, older_than_s: float) -> int:
 def retention_prune_audit(
     conn: Any, *, older_than_s: float, worm_export_ok: bool
 ) -> int:
-    """Delete audit rows older than ``older_than_s`` seconds — ONLY when
-    the WORM/SIEM export of those rows succeeded (SEC-05 / Wave 2A).
+    """Refuse audit-prefix deletion until chain checkpoints are supported.
 
-    Raises ValueError (and deletes nothing) when ``worm_export_ok`` is
-    False: audit history must be archive-then-delete, never silently
-    pruned. Returns the number of rows deleted.
+    A successful WORM/SIEM export alone does not preserve the DB chain's
+    genesis anchor: :func:`verify_audit_chain` starts from the zero hash.
+    Deleting any linked prefix would therefore make the retained suffix
+    unverifiable. Returns zero when no rows match; otherwise raises without
+    deleting anything. ``worm_export_ok`` remains a separate required gate.
     """
     if not worm_export_ok:
         raise ValueError(
@@ -1404,9 +1468,15 @@ def retention_prune_audit(
             "has not succeeded (SEC-05). Archive first, then delete."
         )
     cutoff = now() - older_than_s
-    cur = conn.execute("DELETE FROM audit WHERE ts < ?", (cutoff,))
-    conn.commit()
-    return int(cur.rowcount or 0)
+    old_count = conn.execute(
+        "SELECT COUNT(*) FROM audit WHERE ts < ?", (cutoff,)
+    ).fetchone()[0]
+    if not old_count:
+        return 0
+    raise ValueError(
+        "Audit retention refused: checkpoint-aware chain verification is not "
+        "implemented; deleting a linked prefix would break verification."
+    )
 
 
 def prune_expired_sessions(conn: Any) -> int:

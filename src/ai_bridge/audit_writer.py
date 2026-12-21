@@ -24,7 +24,8 @@ Failure policy (documented tradeoff): a failed audit write is
 reported on stderr and the call returns ``None``; the gate that called
 it still enforces its allow/deny decision. Audit unavailability must
 not become a denial-of-service on tool execution, but the failure is
-loud, and DB-05 (atomic chain) remains Wave 2 work.
+loud. Control-plane DB writes use the atomic hash-chain implementation;
+standalone MCP deployments using JSONL do not use that DB chain.
 """
 from __future__ import annotations
 

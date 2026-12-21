@@ -180,7 +180,7 @@ TOOL_TIERS: dict[str, RiskTier] = {
     "browserbase_connect": RiskTier.SENSITIVE,
     "browserbase_navigate": RiskTier.SENSITIVE,
     "browserbase_screenshot": RiskTier.SENSITIVE,
-    "browserbase_end_session": RiskTier.READ_ONLY,
+    "browserbase_end_session": RiskTier.SENSITIVE,
     "browser_session_info": RiskTier.READ_ONLY,
     "you_web_search": RiskTier.READ_ONLY,
     "you_fetch_contents": RiskTier.READ_ONLY,

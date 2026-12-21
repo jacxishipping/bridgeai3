@@ -1542,12 +1542,16 @@ def create_app(
 
     def expire_pending_approvals() -> None:
         now = dbmod.now()
-        rows = conn.execute("SELECT id, task_id FROM approvals WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=?", (now,)).fetchall()
+        rows = conn.execute("SELECT id, task_id, tenant FROM approvals WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=?", (now,)).fetchall()
         for row in rows:
             conn.execute("UPDATE approvals SET status='expired', decided_by='system', decided_at=? WHERE id=? AND status='pending'", (now, row["id"]))
+            tenant = row["tenant"] or "default"
             if row["task_id"]:
+                task = conn.execute("SELECT tenant FROM tasks WHERE id=?", (row["task_id"],)).fetchone()
+                if task is not None:
+                    tenant = task["tenant"] or tenant
                 conn.execute("UPDATE tasks SET status='cancelled', updated_at=? WHERE id=? AND status='needs_approval'", (now, row["task_id"]))
-            audit("system", "", "expire_approval", {"approval_id": row["id"]}, "expired")
+            audit("system", "", "expire_approval", {"approval_id": row["id"]}, "expired", tenant=tenant)
         if rows:
             conn.commit()
 
@@ -1679,7 +1683,7 @@ def create_app(
 
                 _sup.reset_plane_conn(tok)
 
-    def _run_workflow_worker(
+    def _run_workflow_worker_once(
         wf_id: str,
         target_dev: str | None,
         tenant: str,
@@ -1747,6 +1751,10 @@ def create_app(
         def _requires_approval(_index: int, step: dict) -> bool:
             action = _step_action(step)
             tier = TOOL_TIERS.get(action)
+            # A workflow-level approval may cover Tier 3 steps, but Tier 4
+            # requires an explicit approval bound to this exact action.
+            if tier is not None and tier.value >= 4:
+                return True
             return (not workflow_approved) and (
                 bool(step.get("require_approval")) or (tier is not None and tier.value >= 3)
             )
@@ -1993,6 +2001,7 @@ def create_app(
             requires_approval=_requires_approval,
             entry_factory=_entry,
             device_for_step=_step_device,
+            shared_device_lock=getattr(conn, "device_advisory_lock", None),
         )
         final_status = run_result["status"]
         if final_status in ("paused", "cancelled"):
@@ -2014,6 +2023,69 @@ def create_app(
             "allowed",
             tenant=tenant,
         )
+
+    workflow_worker_registry_guard = threading.Lock()
+    workflow_worker_registry = {}
+
+    def _run_workflow_worker(
+        wf_id: str,
+        target_dev: str | None,
+        tenant: str,
+        steps: list[dict],
+        stop_on_failure: bool,
+        max_retries: int,
+        actor: str,
+        require_step_approval: bool = False,
+        initial_results: list[dict] | None = None,
+        start_index: int = 0,
+        workflow_approved: bool = False,
+        workflow_approval_id: str | None = None,
+    ):
+        # Pause can drain active steps asynchronously. If resume arrives in
+        # that window, serialize the new worker behind the original and reload
+        # its checkpoint so the same step is never dispatched twice.
+        with workflow_worker_registry_guard:
+            registered = workflow_worker_registry.get(wf_id)
+            worker_lock = registered[0] if registered else threading.Lock()
+            workflow_worker_registry[wf_id] = (worker_lock, (registered[1] if registered else 0) + 1)
+        worker_lock.acquire()
+        try:
+            row = conn.execute(
+                "SELECT status, results_json FROM workflows WHERE id=? AND tenant=?",
+                (wf_id, tenant),
+            ).fetchone()
+            if row is None or row["status"] != "running":
+                return
+            if initial_results is not None:
+                try:
+                    checkpoint = json.loads(row["results_json"] or "[]")
+                except (TypeError, ValueError):
+                    checkpoint = initial_results
+                if isinstance(checkpoint, list):
+                    initial_results = checkpoint
+            return _run_workflow_worker_once(
+                wf_id,
+                target_dev,
+                tenant,
+                steps,
+                stop_on_failure,
+                max_retries,
+                actor,
+                require_step_approval,
+                initial_results,
+                start_index,
+                workflow_approved,
+                workflow_approval_id,
+            )
+        finally:
+            worker_lock.release()
+            with workflow_worker_registry_guard:
+                registered = workflow_worker_registry.get(wf_id)
+                if registered and registered[0] is worker_lock:
+                    if registered[1] <= 1:
+                        workflow_worker_registry.pop(wf_id, None)
+                    else:
+                        workflow_worker_registry[wf_id] = (worker_lock, registered[1] - 1)
 
     # --- Phase 3: Fleet Telemetry, Broadcast, Triggers & Schedules ---
     app.state._running = True

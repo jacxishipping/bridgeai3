@@ -4,9 +4,14 @@ uvicorn>=0.29
 pydantic>=2.6
 psutil>=5.9
 httpx>=0.27
+websockets<16,>=12
 cryptography>=42.0
 python-multipart>=0.0.9
 redis>=5.0
+psycopg[binary]>=3.1
+
+[browser]
+playwright>=1.40
 
 [desktop]
 Pillow>=10.0
@@ -16,13 +21,28 @@ pytest>=8.0
 ruff>=0.4
 Pillow>=10.0
 
+[live-vision]
+av>=11.0
+Pillow>=10.0
+
+[prod]
+gunicorn==23.0.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.2.6
+prometheus-client==0.21.0
+
 [webrtc]
 aiortc>=1.8
 av>=11.0
 Pillow>=10.0
+soundcard>=0.4.2
+numpy>=1.24
 
 [windows]
 aiortc>=1.8
 av>=11.0
 Pillow>=10.0
 pystray>=0.19.5
+soundcard>=0.4.2
+numpy>=1.24
+comtypes>=1.2.0

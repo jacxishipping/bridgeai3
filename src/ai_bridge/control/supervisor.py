@@ -597,7 +597,7 @@ def sweep_stuck_handoffs(conn: Any, *, limit: int = 50) -> dict[str, Any]:
     return {"scanned": scanned, "advanced": advanced, "skipped": skipped, "errors": errors}
 
 
-def handoff_status(conn: Any, handoff_id: str) -> dict:
+def handoff_status(conn: Any, handoff_id: str, *, tenant: str = "default") -> dict:
     """Summarize child tasks for a handoff id.
 
     PERF-07: queries ``WHERE handoff_id=?`` on the migration-015 index
@@ -612,13 +612,14 @@ def handoff_status(conn: Any, handoff_id: str) -> dict:
     if indexed:
         rows = conn.execute(
             "SELECT id, device_id, tool, status, args_json, created_at, updated_at, result FROM tasks "
-            "WHERE handoff_id=? ORDER BY created_at ASC",
-            (handoff_id,),
+            "WHERE handoff_id=? AND tenant=? ORDER BY created_at ASC",
+            (handoff_id, tenant),
         ).fetchall()
     else:
         rows = conn.execute(
             "SELECT id, device_id, tool, status, args_json, created_at, updated_at, result FROM tasks "
-            "ORDER BY created_at ASC"
+            "WHERE tenant=? ORDER BY created_at ASC",
+            (tenant,),
         ).fetchall()
     children: list[dict] = []
     blocked_reason = None
@@ -683,15 +684,22 @@ def handoff_status(conn: Any, handoff_id: str) -> dict:
         "blocked_reason": blocked_reason,
         "tasks": children,
         "count": len(children),
-        "blackboard": get_handoff_blackboard(conn, handoff_id),
+        "blackboard": get_handoff_blackboard(conn, handoff_id) if children else {"steps": {}, "shared": {}},
     }
 
 
-def recover_failed_role_tasks(conn: Any, *, role: str, device_id: str | None = None) -> dict:
+def recover_failed_role_tasks(
+    conn: Any,
+    *,
+    role: str,
+    device_id: str | None = None,
+    tenant: str = "default",
+) -> dict:
     """Re-queue failed tasks that were tagged with a given role."""
     role = (role or "").strip().lower()
     rows = conn.execute(
-        "SELECT id, device_id, tool, args_json, tenant FROM tasks WHERE status='failed'"
+        "SELECT id, device_id, tool, args_json FROM tasks WHERE status='failed' AND tenant=?",
+        (tenant,),
     ).fetchall()
     requeued: list[str] = []
     for row in rows:
@@ -701,11 +709,13 @@ def recover_failed_role_tasks(conn: Any, *, role: str, device_id: str | None = N
         if device_id and row["device_id"] != device_id:
             continue
         now = dbmod.now()
-        conn.execute(
-            "UPDATE tasks SET status='queued', result=NULL, updated_at=? WHERE id=?",
-            (now, row["id"]),
+        updated = conn.execute(
+            "UPDATE tasks SET status='queued', result=NULL, updated_at=? "
+            "WHERE id=? AND tenant=? AND status='failed'",
+            (now, row["id"], tenant),
         )
-        requeued.append(row["id"])
+        if updated.rowcount == 1:
+            requeued.append(row["id"])
     if requeued:
         conn.commit()
     return {"ok": True, "role": role, "requeued": requeued, "count": len(requeued)}
@@ -794,7 +804,8 @@ def dispatch_supervisor_recover(args: dict) -> dict:
         raise ValueError("role is required")
     device_id = args.get("device_id") or args.get("device")
     device_id = str(device_id).strip() if device_id else None
-    return recover_failed_role_tasks(conn, role=role, device_id=device_id)
+    tenant = str(args.get("tenant") or "default")
+    return recover_failed_role_tasks(conn, role=role, device_id=device_id, tenant=tenant)
 
 
 # ---------------------------------------------------------------------------

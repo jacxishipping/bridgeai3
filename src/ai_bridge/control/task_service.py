@@ -238,10 +238,10 @@ def _load_stored_effective_policy(conn: Any, device_row: Any) -> dict[str, Any]:
     }
     try:
         p_row = conn.execute(
-            "SELECT rules_json FROM policies ORDER BY version DESC LIMIT 1"
+            "SELECT policy_json FROM policies ORDER BY version DESC LIMIT 1"
         ).fetchone()
         if p_row is not None:
-            raw_rules = _row_get(p_row, "rules_json")
+            raw_rules = _row_get(p_row, "policy_json")
             parsed = json.loads(raw_rules) if isinstance(raw_rules, str) else raw_rules
             if isinstance(parsed, dict):
                 base.update(parsed)

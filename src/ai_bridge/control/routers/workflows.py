@@ -22,7 +22,6 @@ from .. import live_activity as live_activitymod
 from .. import plane_state, role_catalog
 from .. import supervisor as supervisormod
 from .. import task_service as task_service_mod
-from ..workflow_dag import WorkflowDAGError, normalize_workflow_steps
 from ..app import (
     WORKFLOW_TEMPLATES,
     FleetBroadcastIn,
@@ -36,6 +35,7 @@ from ..app import (
     WorkflowTemplateIn,
     send_webhook_notification,
 )
+from ..workflow_dag import WorkflowDAGError, normalize_workflow_steps
 from ._context import ControlContext
 
 
@@ -189,15 +189,33 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
-        row = conn.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Workflow not found.")
-        _require_row_tenant(row, x_admin_token, x_session_token)
-        now_ts = dbmod.now()
-        conn.execute("UPDATE workflows SET status='cancelled', updated_at=?, completed_at=? WHERE id=? AND status IN ('pending', 'running', 'waiting_approval', 'paused')", (now_ts, now_ts, workflow_id))
-        conn.commit()
+        changed = False
+        final_status = ""
+        with conn.transaction():
+            row = conn.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Workflow not found.")
+            _require_row_tenant(row, x_admin_token, x_session_token)
+            now_ts = dbmod.now()
+            cur = conn.execute(
+                "UPDATE workflows SET status='cancelled', updated_at=?, completed_at=? "
+                "WHERE id=? AND status IN ('pending', 'running', 'waiting_approval', 'paused')",
+                (now_ts, now_ts, workflow_id),
+            )
+            if cur.rowcount == 1:
+                changed = True
+                final_status = "cancelled"
+            else:
+                current = conn.execute("SELECT status FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+                if current is None:
+                    raise HTTPException(status_code=404, detail="Workflow not found.")
+                if current["status"] not in {"cancelled", "completed", "failed"}:
+                    raise HTTPException(status_code=409, detail="Workflow changed while cancellation was requested.")
+                final_status = current["status"]
+        if not changed:
+            return {"workflow_id": workflow_id, "status": final_status}
         audit(actor, row["device_id"] or "", "cancel_workflow", {"workflow_id": workflow_id}, "allowed", tenant=row["tenant"])
-        return {"workflow_id": workflow_id, "status": "cancelled"}
+        return {"workflow_id": workflow_id, "status": final_status}
 
     @router.post("/api/workflows/{workflow_id}/pause")
     def pause_workflow(
@@ -543,24 +561,30 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
     @router.get("/api/supervisor/handoffs/{handoff_id}")
     def supervisor_handoff_status_api(
         handoff_id: str,
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
+        tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
         try:
-            return supervisormod.handoff_status(conn, handoff_id)
+            return supervisormod.handoff_status(conn, handoff_id, tenant=tenant)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/api/supervisor/recover")
     def supervisor_recover_api(
         body: SupervisorRecoverIn,
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
+        tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
         try:
-            res = supervisormod.recover_failed_role_tasks(conn, role=body.role, device_id=body.device_id)
+            res = supervisormod.recover_failed_role_tasks(
+                conn, role=body.role, device_id=body.device_id, tenant=tenant
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if res.get("count"):
@@ -571,6 +595,7 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
             "supervisor_recover_role_tasks",
             {"role": body.role, "count": res.get("count"), "requeued": res.get("requeued")},
             "allowed",
+            tenant=tenant,
         )
         return res
 
@@ -608,22 +633,40 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
     @router.get("/api/activity/live")
     def live_activity(
         limit: int = 50,
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
-        return live_activitymod.build_live_activity(conn, app.state, limit=limit)
+        effective_tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
+        include_global_status = bool(_auth_context_full(x_admin_token, x_session_token)[3])
+        return live_activitymod.build_live_activity(
+            conn,
+            app.state,
+            limit=limit,
+            tenant=effective_tenant,
+            include_global_status=include_global_status,
+        )
 
     @router.get("/api/activity/stream")
     async def live_activity_stream(
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
+        effective_tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
+        include_global_status = bool(_auth_context_full(x_admin_token, x_session_token)[3])
 
         async def gen():
             while True:
-                payload = live_activitymod.build_live_activity(conn, app.state, limit=40)
+                payload = live_activitymod.build_live_activity(
+                    conn,
+                    app.state,
+                    limit=40,
+                    tenant=effective_tenant,
+                    include_global_status=include_global_status,
+                )
                 yield f"data: {json.dumps(payload)}\n\n"
                 await asyncio.sleep(2.0)
 

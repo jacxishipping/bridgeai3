@@ -51,3 +51,43 @@ ALTER TABLE tasks DROP COLUMN IF EXISTS next_attempt_at;
 ALTER TABLE tasks DROP COLUMN IF EXISTS max_attempts;
 -- @only: postgres
 ALTER TABLE tasks DROP COLUMN IF EXISTS attempt;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN spool_stats_json;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN poll_state_json;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN update_state;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN update_ring;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN reported_policy_hash;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN agent_commit;
+-- @only: sqlite
+ALTER TABLE devices DROP COLUMN agent_version;
+-- @only: sqlite
+ALTER TABLE audit DROP COLUMN trace_id;
+-- @only: sqlite
+ALTER TABLE task_events DROP COLUMN trace_id;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN trace_id;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN dead_lettered;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN status_message;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN progress_pct;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN started_at;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN lease_expires_at;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN failure_class;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN failure_reason;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN next_attempt_at;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN max_attempts;
+-- @only: sqlite
+ALTER TABLE tasks DROP COLUMN attempt;

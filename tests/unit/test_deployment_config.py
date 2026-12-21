@@ -246,6 +246,19 @@ class TestNoDefaultSecrets(unittest.TestCase):
             "TURN host must default to the plane domain in compose",
         )
 
+    def test_cloudformation_expands_ssm_secret_commands_in_env_heredoc(self):
+        text = _read(CFN)
+        self.assertRegex(
+            text,
+            r"(?m)^\s*cat > /opt/ai-bridge/\.env\.production << ENVEOF$",
+            "the unquoted heredoc is required to execute SSM command substitutions",
+        )
+        self.assertIn(
+            "POSTGRES_PASSWORD=$(aws ssm get-parameter",
+            text,
+            "CloudFormation bootstrap must resolve database credentials from SSM",
+        )
+
 
 class TestNginx(unittest.TestCase):
     def setUp(self):
@@ -568,6 +581,36 @@ class TestEnvMatrix(unittest.TestCase):
         text = _read(RENDER)
         self.assertIn("LIVE staging plane", text)
         self.assertIn("Starter instances WITH managed Redis", text)
+
+
+class TestRepositoryRuntimeContracts(unittest.TestCase):
+    def test_production_redis_requires_authentication(self):
+        env = _compose_env(PROD_COMPOSE)
+        self.assertIn("REDIS_PASSWORD", env["REDIS_URL"])
+        text = _read(PROD_COMPOSE)
+        self.assertIn('"--requirepass"', text)
+        self.assertRegex(text, r"--requirepass.*REDIS_PASSWORD:\?")
+
+    def test_dev_compose_uses_uvicorn_factory_mode(self):
+        text = _read(DEV_COMPOSE)
+        self.assertIn("ai_bridge.control.app:create_app", text)
+        self.assertIn('"--factory"', text)
+        self.assertNotIn("create_app()", text)
+
+    def test_env_example_documents_coturn_public_ip(self):
+        self.assertRegex(_read(ENV_EXAMPLE), r"(?m)^AI_BRIDGE_PUBLIC_IP=")
+
+    def test_mcp_jsonl_audit_uses_persistent_volume(self):
+        text = _read(PROD_COMPOSE)
+        self.assertIn("AI_BRIDGE_MCP_AUDIT_FILE=/var/lib/ai-bridge/mcp-audit.jsonl", text)
+        self.assertIn("aibridge-data:/var/lib/ai-bridge", text)
+
+    def test_backup_drill_evidence_path_is_systemd_writable(self):
+        script = _read(REPO_ROOT / "scripts/backup_drill.sh")
+        service = _read(REPO_ROOT / "deployment/systemd/ai-bridge-backup.service")
+        self.assertIn("/var/lib/ai-bridge/postgres_restore_drill_evidence.json", script)
+        self.assertIn('mkdir -p "$(dirname "$EVIDENCE_OUT")"', script)
+        self.assertIn("ReadWritePaths=/var/backups/ai-bridge /var/lib/ai-bridge /tmp", service)
 
 
 if __name__ == "__main__":

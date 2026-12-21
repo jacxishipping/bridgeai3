@@ -8,8 +8,8 @@ unchanged (see tests/unit/test_architecture_phase4_routers.py).
 from __future__ import annotations
 
 import asyncio
-import html
 import hmac
+import html
 import json
 import threading
 import time
@@ -47,6 +47,13 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
     resolve_request_tenant = ctx.resolve_request_tenant
     session_tenant_for_request = ctx.session_tenant_for_request
     token = ctx.token
+
+    def _approval_tenant(row) -> str:
+        if row["task_id"]:
+            task = conn.execute("SELECT tenant FROM tasks WHERE id=?", (row["task_id"],)).fetchone()
+            if task is not None:
+                return str(task["tenant"] or "default")
+        return str(row["tenant"] or "default")
 
     @router.post("/api/tasks")
     def submit_task(body: TaskIn, request: Request, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
@@ -262,7 +269,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
 
     @router.post("/api/tasks/{task_id}/cancel")
     def cancel_task(task_id: str, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
-        require_role("operator", x_admin_token, x_session_token)
+        actor = require_role("operator", x_admin_token, x_session_token)
         row = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Task not found.")
@@ -297,7 +304,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
             pass
         conn.commit()
         notify_tasks(row["device_id"], task_id, cancel=True)
-        audit("admin", row["device_id"], "cancel_task", {"task_id": task_id}, "allowed")
+        audit(actor, row["device_id"], "cancel_task", {"task_id": task_id}, "allowed", tenant=row["tenant"])
         return {"task_id": task_id, "status": "cancelled"}
 
     @router.put("/api/tasks/{task_id}")
@@ -353,7 +360,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
         conn.commit()
         if status == "queued":
             notify_tasks()
-        audit(actor, row["device_id"], "update_task", {"task_id": task_id, "tool": tool, "status": status}, "allowed")
+        audit(actor, row["device_id"], "update_task", {"task_id": task_id, "tool": tool, "status": status}, "allowed", tenant=row["tenant"])
         updated = conn.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
         return dict(updated)
 
@@ -367,7 +374,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
         conn.execute("DELETE FROM approvals WHERE task_id=?", (task_id,))
         conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
         conn.commit()
-        audit(actor, row["device_id"], "delete_task", {"task_id": task_id}, "allowed")
+        audit(actor, row["device_id"], "delete_task", {"task_id": task_id}, "allowed", tenant=row["tenant"])
         return {"task_id": task_id, "deleted": True}
 
     @router.delete("/api/tasks")
@@ -379,7 +386,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
         else:
             cur = conn.execute("DELETE FROM tasks WHERE status IN ('completed', 'failed', 'cancelled', 'timed_out') AND tenant=?", (tenant,))
         conn.commit()
-        audit(actor, "", "clear_tasks", {"status": status or "finished", "deleted_count": cur.rowcount}, "allowed")
+        audit(actor, "", "clear_tasks", {"status": status or "finished", "deleted_count": cur.rowcount}, "allowed", tenant=tenant)
         return {"deleted_count": cur.rowcount}
 
     @router.get("/api/approvals")
@@ -439,7 +446,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
             notify_tasks(device_id, row["task_id"], cancel=(body.decision != "approved"))
         else:
             notify_tasks()
-        audit(actor, "", "decide_approval", {"approval_id": approval_id, "decision": body.decision, "reason": body.reason}, "allowed")
+        audit(actor, "", "decide_approval", {"approval_id": approval_id, "decision": body.decision, "reason": body.reason}, "allowed", tenant=_approval_tenant(row))
         return {"approval_id": approval_id, "status": body.decision, "decided_by": actor, "decided_at": now}
 
     @router.post("/api/approvals/{approval_id}/replan")
@@ -467,7 +474,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
             conn.execute("UPDATE tasks SET status='cancelled', updated_at=? WHERE id=? AND status='needs_approval'", (now, row["task_id"]))
         conn.commit()
         notify_tasks()
-        audit(actor, "", "replan_approval", {"approval_id": approval_id, "feedback": feedback}, "denied")
+        audit(actor, "", "replan_approval", {"approval_id": approval_id, "feedback": feedback}, "denied", tenant=_approval_tenant(row))
         return {"approval_id": approval_id, "status": "denied", "feedback": feedback, "decided_by": actor, "decided_at": now}
 
     @router.get("/api/approvals/quick/{approval_id}", response_class=HTMLResponse)
@@ -535,7 +542,12 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
                     badge_text=f"ALREADY {html.escape(str(row['status']).upper())}",
                     heading="Request Already Decided",
                     message="This approval request has already been decided. No action was taken by opening this link.",
-                    details={"Tool": html.escape(f"{tool_name} (Tier {tier_num})"), "Device": html.escape(str(dev_name)), "Task ID": html.escape(str(row["task_id"] or "N/A")), "Approval ID": html.escape(approval_id)},
+                    details={
+                        "Tool": html.escape(f"{tool_name} (Tier {tier_num})"),
+                        "Device": html.escape(str(dev_name)),
+                        "Task ID": html.escape(str(row["task_id"] or "N/A")),
+                        "Approval ID": html.escape(approval_id),
+                    },
                 ),
                 status_code=200,
                 headers={"Cache-Control": "no-store"},
@@ -549,7 +561,12 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
                     badge_text="EXPIRED",
                     heading="Approval Expired",
                     message="This approval request has expired. No decision was made by opening this link.",
-                    details={"Tool": html.escape(f"{tool_name} (Tier {tier_num})"), "Device": html.escape(str(dev_name)), "Task ID": html.escape(str(row["task_id"] or "N/A")), "Approval ID": html.escape(approval_id)},
+                    details={
+                        "Tool": html.escape(f"{tool_name} (Tier {tier_num})"),
+                        "Device": html.escape(str(dev_name)),
+                        "Task ID": html.escape(str(row["task_id"] or "N/A")),
+                        "Approval ID": html.escape(approval_id),
+                    },
                 ),
                 status_code=410,
                 headers={"Cache-Control": "no-store"},
@@ -558,11 +575,35 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
         post_url = f"/api/approvals/quick/{quote(approval_id, safe='')}?decision={quote(decision)}&sig={quote(sig.strip())}"
         action = "approve" if decision == "approved" else "deny"
         button_class = "approve" if decision == "approved" else "deny"
-        page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm {action} • AI Bridge</title>
-<style>body{{font:16px system-ui,sans-serif;background:#0f141c;color:#f3f6fa;min-height:100vh;display:grid;place-items:center;margin:0;padding:20px}}main{{max-width:520px;background:#1a222e;border:1px solid #ffffff20;border-radius:16px;padding:28px}}h1{{font-size:24px;margin:0 0 12px}}p{{line-height:1.5;color:#cbd5e1}}dl{{display:grid;grid-template-columns:110px 1fr;gap:10px;margin:22px 0}}dt{{color:#94a3b8}}dd{{margin:0;overflow-wrap:anywhere}}button{{width:100%;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:700;color:white;cursor:pointer}}button.approve{{background:#107c41}}button.deny{{background:#b42318}}.hint{{font-size:13px;margin-top:16px}}</style></head><body><main>
-<h1>Review this action</h1><p>Opening this link does not decide the request. Confirm below to {action} the queued operation.</p>
-<dl><dt>Tool</dt><dd>{html.escape(str(tool_name))} (Tier {html.escape(str(tier_num))})</dd><dt>Device</dt><dd>{html.escape(str(dev_name))}</dd><dt>Task ID</dt><dd>{html.escape(str(row['task_id'] or 'N/A'))}</dd><dt>Approval ID</dt><dd>{html.escape(approval_id)}</dd></dl>
-<form method="post" action="{html.escape(post_url, quote=True)}"><button class="{button_class}" type="submit">Confirm {action}</button></form><p class="hint">Only pressing this button submits the decision.</p></main></body></html>"""
+        page = f"""<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Confirm {action} • AI Bridge</title>
+<style>
+body{{font:16px system-ui,sans-serif;background:#0f141c;color:#f3f6fa;min-height:100vh;display:grid;place-items:center;margin:0;padding:20px}}
+main{{max-width:520px;background:#1a222e;border:1px solid #ffffff20;border-radius:16px;padding:28px}}
+h1{{font-size:24px;margin:0 0 12px}}
+p{{line-height:1.5;color:#cbd5e1}}
+dl{{display:grid;grid-template-columns:110px 1fr;gap:10px;margin:22px 0}}
+dt{{color:#94a3b8}}
+dd{{margin:0;overflow-wrap:anywhere}}
+button{{width:100%;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:700;color:white;cursor:pointer}}
+button.approve{{background:#107c41}}
+button.deny{{background:#b42318}}
+.hint{{font-size:13px;margin-top:16px}}
+</style></head><body><main>
+<h1>Review this action</h1>
+<p>Opening this link does not decide the request. Confirm below to {action} the queued operation.</p>
+<dl>
+<dt>Tool</dt><dd>{html.escape(str(tool_name))} (Tier {html.escape(str(tier_num))})</dd>
+<dt>Device</dt><dd>{html.escape(str(dev_name))}</dd>
+<dt>Task ID</dt><dd>{html.escape(str(row['task_id'] or 'N/A'))}</dd>
+<dt>Approval ID</dt><dd>{html.escape(approval_id)}</dd>
+</dl>
+<form method="post" action="{html.escape(post_url, quote=True)}">
+<button class="{button_class}" type="submit">Confirm {action}</button>
+</form>
+<p class="hint">Only pressing this button submits the decision.</p>
+</main></body></html>"""
         return HTMLResponse(content=page, status_code=200, headers={"Cache-Control": "no-store"})
 
     @router.post("/api/approvals/quick/{approval_id}", response_class=HTMLResponse)
@@ -689,7 +730,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
             conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=? AND status='needs_approval'", (new_status, now, row["task_id"]))
         conn.commit()
         notify_tasks()
-        audit("mobile_quick_approval", "", "decide_approval", {"approval_id": approval_id, "decision": decision, "channel": "mobile_hmac"}, "allowed")
+        audit("mobile_quick_approval", "", "decide_approval", {"approval_id": approval_id, "decision": decision, "channel": "mobile_hmac"}, "allowed", tenant=_approval_tenant(row))
 
         if decision == "approved":
             return HTMLResponse(
@@ -749,7 +790,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
             raise HTTPException(status_code=409, detail=f"Approval is already {row['status']}.")
         conn.execute("UPDATE approvals SET reason=? WHERE id=? AND status='pending'", (reason, approval_id))
         conn.commit()
-        audit(actor, "", "update_approval", {"approval_id": approval_id, "reason_updated": body.reason is not None}, "allowed")
+        audit(actor, "", "update_approval", {"approval_id": approval_id, "reason_updated": body.reason is not None}, "allowed", tenant=_approval_tenant(row))
         return approval_detail(conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone())
 
     @router.delete("/api/approvals/{approval_id}")
@@ -770,7 +811,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
         conn.commit()
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Approval not found.")
-        audit(actor, "", "delete_approval", {"approval_id": approval_id}, "allowed")
+        audit(actor, "", "delete_approval", {"approval_id": approval_id}, "allowed", tenant=_approval_tenant(row))
         return {"approval_id": approval_id, "deleted": True}
 
     return router

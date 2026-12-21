@@ -78,12 +78,12 @@ Control-plane HTTP rate limits use `durable_ratelimit` (Redis → settings table
 Native encode: `AI_BRIDGE_NATIVE_ENCODE` (`off` | `auto` | `prefer` | `required`) gates optional `ai_bridge_native.dll` H.264 timing smoke only — the shipping WebRTC track remains PyAV/aiortc unless a future native libwebrtc path is wired.
 
 ## 5. Risk Tiers, Approvals, and Audit Logging
-- **Risk Tiers**:
-  - Tier 1: Read-only (`desktop_get_screenshot`, `desktop_get_status`, `desktop_get_windows`, `desktop_wait`, `desktop_verify_action`).
+- **Risk Tiers** (see the canonical mapping in `src/ai_bridge/policy.py`):
+  - Tier 1: Read-only (`desktop_get_status`, `desktop_get_monitors`, `desktop_get_windows`, and read-only diagnostics).
   - Tier 2: Low-risk confined workspace writes.
   - Tier 3: Interactive desktop input & process launch (`desktop_mouse_move`, `desktop_click`, `desktop_keyboard`, `desktop_scroll`, `desktop_open_application`, `desktop_execute_command`).
   - Tier 4: High-risk system mutations (always require explicit human approval).
-- **Hash-Chained Audit Trail (not unconditionally append-only)**: Every session creation, mode transition, human takeover, policy change, and MCP tool execution is recorded in `/api/v1/audit` (and control-plane `/api/audit`) with redacted payloads. New audit rows persist `prev_hash` / `entry_hash` for a durable integrity chain. Sensitive dispatch tools (≥ tier 3, supervisor, desktop/shell mutators, connectors) also emit dispatch-time audit via `dispatch_audit.py`. Ordinary API writes cannot modify audit rows — but an admin retention operation can prune them, and the optional WORM/SIEM sink (`AI_BRIDGE_WORM_SIEM_URL`) is off by default, so do not describe the trail as unconditionally append-only.
+- **Hash-Chained Audit Trail**: Control-plane audit rows persist `prev_hash` / `entry_hash` and are checked by `verify_audit_chain()`. Sensitive dispatch tools (≥ tier 3, supervisor, desktop/shell mutators, connectors) also emit dispatch-time audit via `dispatch_audit.py`. MCP audit uses the DB chain only when that MCP process is explicitly configured with `AI_BRIDGE_MCP_AUDIT_DB`; otherwise it writes append-only JSONL to `AI_BRIDGE_MCP_AUDIT_FILE` or `~/.ai-bridge/mcp-audit.jsonl`. The control-plane process may set its own DB audit sink at startup; that setting is not shared automatically with a separate MCP process. WORM/SIEM export is optional. Audit-prefix deletion is refused until checkpoint-aware chain verification is implemented.
 - **Production readiness**: `GET /health/ready` fails closed in production when TURN/ICE, admin token, anon-MCP, http public URL, or unsafe browser sandbox issues are critical. Full checklist is operator-only at `GET /health/production-checklist`.
 
 ## Release 4 Security Boundaries & Threat Model Updates

@@ -329,7 +329,7 @@ def _dispatch_browser(tool: str, a: dict, *, approval_granted: bool, policy: Pol
         return browser_tools.browser_diagnostics(**common)
     if tool == "browser_compare_screenshot":
         return browser_tools.browser_compare_screenshot(
-            str(a.get("baseline") or a.get("name") or ""),
+            str(a.get("baseline_name") or a.get("baseline") or a.get("name") or ""),
             threshold=float(a.get("threshold", 0.08)),
             full_page=bool(a.get("full_page", False)),
             update_baseline=bool(a.get("update_baseline", False)),

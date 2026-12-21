@@ -1,8 +1,8 @@
 """Stage 2 regression tests for workflow DAG scheduling and pause/resume."""
 from __future__ import annotations
 
-import json
 import importlib
+import json
 import threading
 import time
 

@@ -42,6 +42,20 @@ from ai_bridge.tools import default_policy
 from .spool import TaskSpooler
 
 MAX_RESULT_CHARS = 512_000
+MAX_SCREENSHOT_RESULT_CHARS = 16_000_000
+SCREENSHOT_RESULT_TOOLS = frozenset({
+    "take_screenshot",
+    "capture_desktop_screenshot",
+    "capture_desktop_frame",
+    "set_of_marks_screenshot",
+})
+
+
+def max_result_chars_for_tool(tool_name: str) -> int:
+    """Mirror the control-plane cap; clipping base64 screenshots corrupts results."""
+    return MAX_SCREENSHOT_RESULT_CHARS if tool_name in SCREENSHOT_RESULT_TOOLS else MAX_RESULT_CHARS
+
+
 ROTATE_THRESHOLD_SECONDS = 2 * 86400  # Rotate when < 48h remaining
 
 # PERF-08 (Wave 7): the cancel poller used to GET `execution-state`
@@ -1088,7 +1102,7 @@ class Poller:
                     result = dispatch(tool_name, args, policy=run_policy, approval_granted=approval)
                     result_box.update(
                         status="completed",
-                        text=json.dumps(result, default=str)[:MAX_RESULT_CHARS],
+                        text=json.dumps(result, default=str)[:max_result_chars_for_tool(tool_name)],
                     )
                 except TaskCancelled:
                     result_box.update(

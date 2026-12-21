@@ -14,7 +14,8 @@
 set -eu
 
 RESTORE_DSN=$(python3 -c "import os; from urllib.parse import urlsplit, urlunsplit; u = urlsplit(os.environ['DATABASE_URL']); print(urlunsplit((u.scheme, u.netloc, '/ai_bridge_staging_drill', u.query, u.fragment)))")
-EVIDENCE_OUT="${AI_BRIDGE_DRILL_EVIDENCE:-.run/postgres_restore_drill_evidence.json}"
+EVIDENCE_OUT="${AI_BRIDGE_DRILL_EVIDENCE:-/var/lib/ai-bridge/postgres_restore_drill_evidence.json}"
+mkdir -p "$(dirname "$EVIDENCE_OUT")"
 
 echo "== running Release 1 PostgreSQL restore drill (evidence: $EVIDENCE_OUT)"
 python3 scripts/backup_restore.py drill \
