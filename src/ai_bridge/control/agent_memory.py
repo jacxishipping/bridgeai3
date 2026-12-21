@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS agent_memory_chunks (
   updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_memory_agent ON agent_memory_chunks(agent_id, chunk_index);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_tenant_agent ON agent_memory_chunks(tenant, agent_id, chunk_index);
 """
 
 
@@ -75,8 +76,8 @@ def append_memory_chunk(
 ) -> dict:
     ensure_memory_table(conn)
     row = conn.execute(
-        "SELECT MAX(chunk_index) AS m FROM agent_memory_chunks WHERE agent_id=?",
-        (agent_id,),
+        "SELECT MAX(chunk_index) AS m FROM agent_memory_chunks WHERE tenant=? AND agent_id=?",
+        (tenant, agent_id),
     ).fetchone()
     next_idx = int((row["m"] if row and row["m"] is not None else -1)) + 1
     chunk_id = f"{agent_id}-{next_idx:04d}"
@@ -111,6 +112,7 @@ def query_agent_memory(
     conn: Any,
     agent_id: str,
     *,
+    tenant: str = "default",
     project_tag: str | None = None,
     task_tag: str | None = None,
     limit: int = 50,
@@ -119,9 +121,9 @@ def query_agent_memory(
     limit = max(1, min(200, int(limit)))
     q = (
         "SELECT chunk_index, content, project_tag, task_tag, updated_at FROM agent_memory_chunks "
-        "WHERE agent_id=?"
+        "WHERE tenant=? AND agent_id=?"
     )
-    params: list[Any] = [agent_id]
+    params: list[Any] = [tenant, agent_id]
     if project_tag:
         q += " AND project_tag=?"
         params.append(project_tag.strip())
@@ -134,12 +136,12 @@ def query_agent_memory(
     return [dict(r) for r in reversed(rows)]
 
 
-def load_agent_memory(conn: Any, agent_id: str, *, limit: int = 50) -> list[dict]:
+def load_agent_memory(conn: Any, agent_id: str, *, tenant: str = "default", limit: int = 50) -> list[dict]:
     ensure_memory_table(conn)
     rows = conn.execute(
         "SELECT chunk_index, content, project_tag, task_tag, updated_at FROM agent_memory_chunks "
-        "WHERE agent_id=? ORDER BY chunk_index DESC LIMIT ?",
-        (agent_id, max(1, min(limit, 200))),
+        "WHERE tenant=? AND agent_id=? ORDER BY chunk_index DESC LIMIT ?",
+        (tenant, agent_id, max(1, min(limit, 200))),
     ).fetchall()
     return [dict(r) for r in reversed(rows)]
 
@@ -148,13 +150,14 @@ def clear_agent_memory(
     conn: Any,
     agent_id: str,
     *,
+    tenant: str = "default",
     project_tag: str | None = None,
     task_tag: str | None = None,
 ) -> dict:
     """Delete memory chunks for an agent, optionally scoped by project/task tags."""
     ensure_memory_table(conn)
-    q = "DELETE FROM agent_memory_chunks WHERE agent_id=?"
-    params: list[Any] = [agent_id]
+    q = "DELETE FROM agent_memory_chunks WHERE tenant=? AND agent_id=?"
+    params: list[Any] = [tenant, agent_id]
     if project_tag:
         q += " AND project_tag=?"
         params.append(project_tag.strip())
@@ -192,8 +195,8 @@ def format_chunks_for_prompt(chunks: list[dict], *, max_chars: int = 4000) -> st
     return "Durable memory chunks (project/task tagged):\n" + "\n".join(lines) + "\n"
 
 
-def export_agent_memory(conn: Any, agent_id: str) -> str:
-    chunks = load_agent_memory(conn, agent_id, limit=500)
+def export_agent_memory(conn: Any, agent_id: str, *, tenant: str = "default") -> str:
+    chunks = load_agent_memory(conn, agent_id, tenant=tenant, limit=500)
     return json.dumps(chunks, ensure_ascii=False)
 
 

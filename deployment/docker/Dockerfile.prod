@@ -38,7 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install Python production dependencies
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
-COPY migrations/ ./migrations/
+COPY control_plane_migrations/ ./control_plane_migrations/
 # Served at /install.sh by the control plane (health router).
 COPY magic-install.sh ./
 # Embedded OAuth/MCP gateway (combined app) imports deployment/oauth/gateway.py
@@ -89,4 +89,3 @@ CMD ["gunicorn", \
      "--access-logfile", "-", \
      "--error-logfile", "-", \
      "ai_bridge.control.combined:create_combined_app()"]
-

@@ -26,7 +26,7 @@ services:
     restart: always
     environment:
       - DATABASE_URL=postgresql://ai_bridge:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@postgres:5432/ai_bridge
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}@redis:6379/0
       - AI_BRIDGE_ADMIN_TOKEN=${AI_BRIDGE_ADMIN_TOKEN:?Set AI_BRIDGE_ADMIN_TOKEN in .env}
       - AI_BRIDGE_ALLOW_BOOTSTRAP=${AI_BRIDGE_ALLOW_BOOTSTRAP:-}
       # F-05-02 (Wave 6): the CSRF HMAC secret MUST be one shared value
@@ -117,6 +117,8 @@ services:
       - AI_BRIDGE_CONTROL_URL=http://control-api:8000
       - AI_BRIDGE_DATA_DIR=/var/lib/ai-bridge
       - AI_BRIDGE_WORKSPACE=/var/lib/ai-bridge/workspace
+      # MCP runs in a separate process; persist its standalone JSONL audit sink.
+      - AI_BRIDGE_MCP_AUDIT_FILE=/var/lib/ai-bridge/mcp-audit.jsonl
       - AI_BRIDGE_DISABLE_HOST_TOOLS=1
       - AI_BRIDGE_GATEWAY_VERIFY_URL=http://oauth-gateway:8002/internal/verify
       - AI_BRIDGE_MCP_ALLOWED_HOSTS=${AI_BRIDGE_MCP_ALLOWED_HOSTS:-localhost:*,127.0.0.1:*,mcp-http:8001,${AI_BRIDGE_DOMAIN:-localhost}:*}
@@ -181,7 +183,7 @@ services:
     image: redis:7-alpine
     container_name: aibridge-redis
     restart: always
-    command: ["redis-server", "--appendonly", "yes", "--loglevel", "warning"]
+    command: ["redis-server", "--appendonly", "yes", "--loglevel", "warning", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.production}"]
     volumes:
       - aibridge-redis:/data
     networks:
@@ -269,4 +271,3 @@ volumes:
 networks:
   aibridge-network:
     driver: bridge
-

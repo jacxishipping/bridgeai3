@@ -27,7 +27,7 @@ Remaining RC sign-offs: Windows reboot soak, hosted staging gate, hosted Postgre
 - Legacy admin token: off by default in production; optional via explicit enable + token.
 - Policies: versioned, simulated, audited; Tier 3/4 opt-in; single `task_service.create_task` gate for HTTP/v1/AI API paths.
 - Approvals: actor, args, device, tier, expiry; workflow approvals cannot cover Tier 4.
-- Audit: hash-chained; export + retention prune (not unconditionally append-only).
+- Audit: hash-chained and verifiable; export is supported, but pruning is refused until checkpoint-aware verification can preserve the chain anchor.
 - Emergency stop: **durable** via `plane_state` / settings (not process-memory-only).
 - OIDC: in-tree (`AI_BRIDGE_OIDC_*`); PKCE; pending state in shared settings for multi-worker; live provider E2E is environment-dependent.
 - Device mTLS fingerprint gate: env-gated (`AI_BRIDGE_DEVICE_MTLS`); depends on reverse-proxy headers.
@@ -43,8 +43,8 @@ Production readiness hard-fails without Postgres, TURN/ICE, admin access, durabl
 - SQLite: local/dev default.
 - PostgreSQL: required for `AI_BRIDGE_PROFILE=production`; CI `postgres-boot` (parity, boot, logical restore, PITR).
 - Redis: required for multi-host / production `AI_BRIDGE_WORKERS > 1` (rate limits, WS fan-out).
-- Task lifecycle: leases, retries, DLQ, progress, retention (migration `017` era).
-- Schema: migrations `001`–`017`; parity tooling in CI.
+- Task lifecycle: leases, retries, DLQ, progress, and retention; migrations through `018`.
+- Schema: migrations `001`–`018`; parity tooling in CI.
 
 ---
 

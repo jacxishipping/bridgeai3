@@ -92,14 +92,7 @@ export function SignInView({
   }
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        padding: 20,
-      }}
-    >
+    <div className="sign-in-shell">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div className="sidebar-mark" aria-hidden="true">
@@ -136,11 +129,11 @@ export function SignInView({
         <SurfaceCard className="modal-card" style={{ width: "100%", maxWidth: 440, padding: 26 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
             <ShieldCheck size={18} style={{ color: "var(--accent)" }} />
-            <h1 style={{ margin: 0, fontSize: 18, fontWeight: 500, letterSpacing: 0 }}>
+            <h1 className="text-balance" style={{ margin: 0, fontSize: 18, fontWeight: 500, letterSpacing: 0 }}>
               Sign in to Control Plane
             </h1>
           </div>
-          <p style={{ margin: "0 0 18px", fontSize: 13, color: "var(--text-secondary)" }}>
+            <p className="text-pretty" style={{ margin: "0 0 18px", fontSize: 13, color: "var(--text-secondary)" }}>
             Authenticate to manage enrolled nodes, dispatch tasks, inspect live desktop sessions, and enforce security policy.
           </p>
 
@@ -173,7 +166,7 @@ export function SignInView({
                   marginBottom: 6,
                 }}
               >
-                <label style={{ fontSize: 12, fontWeight: 500 }}>Control Plane URL</label>
+                <label htmlFor="control-plane-url" style={{ fontSize: 12, fontWeight: 500 }}>Control Plane URL</label>
                 <button
                   type="button"
                   onClick={handleTestEndpoint}
@@ -193,6 +186,7 @@ export function SignInView({
                 </button>
               </div>
               <input
+                id="control-plane-url"
                 type="text"
                 className="field mono"
                 placeholder="Same origin (leave empty) or https://"
@@ -200,7 +194,7 @@ export function SignInView({
                 onChange={(e) => setControlUrl(e.target.value)}
               />
               {probe && (
-                <div style={{ marginTop: 6 }}>
+                <div role={probe.ok ? "status" : "alert"} aria-live={probe.ok ? "polite" : "assertive"} style={{ marginTop: 6 }}>
                   <StatusBadge status={probe.ok ? "ok" : "err"} label={probe.text} />
                 </div>
               )}
@@ -209,10 +203,11 @@ export function SignInView({
             {authTab === "credentials" ? (
               <>
                 <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
+                  <label htmlFor="signin-username" style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
                     Username
                   </label>
                   <input
+                    id="signin-username"
                     type="text"
                     className="field"
                     value={username}
@@ -221,10 +216,11 @@ export function SignInView({
                   />
                 </div>
                 <div>
-                  <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
+                  <label htmlFor="signin-password" style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
                     Password
                   </label>
                   <input
+                    id="signin-password"
                     type="password"
                     className="field"
                     value={password}
@@ -236,10 +232,11 @@ export function SignInView({
               </>
             ) : (
               <div>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
+                <label htmlFor="signin-admin-token" style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
                   Admin Token (<code className="mono">X-Admin-Token</code>)
                 </label>
                 <input
+                  id="signin-admin-token"
                   type="password"
                   className="field mono"
                   value={adminToken}
@@ -251,6 +248,9 @@ export function SignInView({
 
             {error && (
               <div
+                id="signin-error"
+                role="alert"
+                aria-live="assertive"
                 style={{
                   padding: "9px 12px",
                   borderRadius: 8,

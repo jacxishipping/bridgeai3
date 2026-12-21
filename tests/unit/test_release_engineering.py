@@ -43,7 +43,7 @@ def test_assemble_release_evidence_bundle_with_checksums_and_rollback_plan(tmp_p
     summary = mod.assemble_bundle(REPO_ROOT, out_dir, evidence_dir=ev_in)
     assert summary["name"] == "ai-bridge"
     assert summary["migrations_count"] >= 17
-    assert summary["migrations_latest"] == "017"
+    assert summary["migrations_latest"] == "018"
     assert "evidence/sample-gate.json" in summary["copied_evidence"]
 
     assert (out_dir / "sbom.cdx.json").is_file()

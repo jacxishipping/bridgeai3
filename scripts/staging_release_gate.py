@@ -8,7 +8,7 @@ Runs the full Release 1 staging verification checklist against either:
 
 Checks covered (per docs/ROADMAP.md Release 1):
   1. Health & readiness (`/health/live`, `/health/ready`, `/health`)
-  2. Schema migrations (all `migrations/[0-9]*.sql` applied)
+  2. Schema migrations (all `control_plane_migrations/[0-9]*.sql` applied)
   3. Dashboard smoke (HTML shell, unauthenticated `/api/auth/me` -> 401, OIDC config, MCP HTTP mount)
   4. Security configuration review (CSRF on session writes, query-param token rejection on
      `live.jpg` & terminal stream, anonymous rejection)
@@ -43,12 +43,12 @@ if str(REPO_ROOT) not in sys.path:
 
 
 def _expected_migration_count() -> int:
-    mig_dir = REPO_ROOT / "migrations"
+    mig_dir = REPO_ROOT / "control_plane_migrations"
     return len(sorted(p for p in mig_dir.glob("[0-9][0-9][0-9]_*.sql")))
 
 
 def _down_migrations() -> list[str]:
-    mig_dir = REPO_ROOT / "migrations"
+    mig_dir = REPO_ROOT / "control_plane_migrations"
     return sorted(p.name for p in mig_dir.glob("down_*.sql"))
 
 

@@ -13,6 +13,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Body, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -23,6 +24,7 @@ from .. import agent_channel, plane_state
 from .. import alerts as alertsmod
 from .. import db as dbmod
 from ..app import AlertConfigIn, OAuthClientUpdateIn, PolicyIn, WebhookIn, _valid_oauth_redirect_uri, _validate_webhook_url, send_webhook_notification
+from ..settings_secrets import MASKED_SECRET, encrypt_secret, is_encrypted
 from ._context import ControlContext
 
 
@@ -72,21 +74,27 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
     def get_webhook_setting(x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
         require_admin(x_admin_token, x_session_token)
         url = get_webhook_url()
-        return {"webhook_url": url, "configured": bool(url)}
+        return {"webhook_url": MASKED_SECRET if url else "", "configured": bool(url)}
 
     @router.post("/api/settings/webhook")
     def set_webhook_setting(body: WebhookIn, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
         actor = require_role("admin", x_admin_token, x_session_token)
-        url = (body.webhook_url or "").strip()
+        candidate = (body.webhook_url or "").strip()
+        if candidate == MASKED_SECRET:
+            url = get_webhook_url()
+            audit(actor, "", "set_webhook", {"configured": bool(url)}, "allowed")
+            return {"webhook_url": MASKED_SECRET if url else "", "configured": bool(url)}
+        url = candidate
         if url:
             _validate_webhook_url(url)
+        stored_value = encrypt_secret(url) if url else ""
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('webhook_url', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-            (url,),
+            (stored_value,),
         )
         conn.commit()
         audit(actor, "", "set_webhook", {"configured": bool(url)}, "allowed")
-        return {"webhook_url": url, "configured": bool(url)}
+        return {"webhook_url": MASKED_SECRET if url else "", "configured": bool(url)}
 
     @router.post("/api/settings/webhook/test")
     def test_webhook_setting(x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
@@ -439,23 +447,42 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
         require_role("admin", x_admin_token, x_session_token)
         cfg = _load_alert_settings()
         return {
-            "slack_webhook": cfg["slack_webhook"],
-            "discord_webhook": cfg["discord_webhook"],
+            "slack_webhook": MASKED_SECRET if cfg["slack_webhook"] else "",
+            "discord_webhook": MASKED_SECRET if cfg["discord_webhook"] else "",
             "telegram_chat_id": cfg["telegram_chat_id"],
             "telegram_configured": bool(cfg["telegram_token"] and cfg["telegram_chat_id"]),
-            "generic_webhook": cfg["generic_webhook"],
+            "generic_webhook": MASKED_SECRET if cfg["generic_webhook"] else "",
         }
 
     @router.put("/api/alerts/config")
     def update_alerts_config_route(body: AlertConfigIn, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
         actor = require_admin(x_admin_token, x_session_token)
-        existing = _load_alert_settings()
+        row = conn.execute("SELECT value FROM settings WHERE key='alert_webhooks'").fetchone()
+        stored: dict[str, Any] = {}
+        if row and row["value"]:
+            try:
+                stored = json.loads(row["value"]) or {}
+            except Exception:
+                stored = {}
+
+        def _preserved_secret(name: str) -> str:
+            old = str(stored.get(name) or "")
+            if not old or is_encrypted(old):
+                return old
+            return encrypt_secret(old)
+
+        def _store_secret(name: str, value: str, *, preserve_blank: bool = False) -> str:
+            candidate = (value or "").strip()
+            if candidate == MASKED_SECRET or (preserve_blank and not candidate):
+                return _preserved_secret(name)
+            return encrypt_secret(candidate) if candidate else ""
+
         payload = {
-            "slack_webhook": body.slack_webhook.strip(),
-            "discord_webhook": body.discord_webhook.strip(),
-            "telegram_token": body.telegram_token.strip() or existing.get("telegram_token", ""),
+            "slack_webhook": _store_secret("slack_webhook", body.slack_webhook),
+            "discord_webhook": _store_secret("discord_webhook", body.discord_webhook),
+            "telegram_token": _store_secret("telegram_token", body.telegram_token, preserve_blank=True),
             "telegram_chat_id": body.telegram_chat_id.strip(),
-            "generic_webhook": body.generic_webhook.strip(),
+            "generic_webhook": _store_secret("generic_webhook", body.generic_webhook),
         }
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('alert_webhooks', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

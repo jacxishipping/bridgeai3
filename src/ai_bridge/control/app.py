@@ -55,6 +55,7 @@ from .csrf import csrf_middleware
 from .dispatch import dispatch
 from .ratelimit import rate_limit
 from .secrets_backend import get_secret
+from .settings_secrets import decrypt_secret, migrate_legacy_webhook_settings
 
 MAX_RESULT_CHARS = 512_000
 _DUMMY_SALT = "0" * 32
@@ -630,7 +631,7 @@ class SupervisorHandoffIn(BaseModel):
     goal: str = ""
     tenant: str | None = None
     profile: str = "code"
-    mode: str = "gated"
+    mode: str | None = None
 
 
 class SupervisorRecoverIn(BaseModel):
@@ -862,6 +863,23 @@ def create_app(
     data_dir = Path(os.environ.get("AI_BRIDGE_DATA_DIR", str(Path.home() / ".ai-bridge")))
     db_path = db_path or (data_dir / "control.db")
     conn = dbmod.connect(db_path=db_path, database_url=database_url)
+    try:
+        migration = migrate_legacy_webhook_settings(conn)
+        if migration["pending"]:
+            logging.getLogger(__name__).warning(
+                "%d legacy webhook credential(s) remain encrypted only after AI_BRIDGE_SETTINGS_SECRET_KEY is configured.",
+                migration["pending"],
+            )
+    except RuntimeError as exc:
+        logging.getLogger(__name__).warning("Legacy webhook credential encryption is unavailable: %s", exc)
+
+    def _decrypt_stored_webhook_secret(value: Any) -> str:
+        try:
+            return decrypt_secret(str(value or ""))
+        except RuntimeError as exc:
+            logging.getLogger(__name__).warning("Stored webhook credential is unavailable: %s", exc)
+            return ""
+
     from . import production_readiness as _prodready_boot
 
     _prodready_boot.enforce_multi_worker_redis(conn)
@@ -1011,7 +1029,7 @@ def create_app(
     def get_webhook_url() -> str:
         row = conn.execute("SELECT value FROM settings WHERE key='webhook_url'").fetchone()
         if row is not None and row["value"] is not None:
-            return str(row["value"]).strip()
+            return _decrypt_stored_webhook_secret(row["value"]).strip()
         return os.environ.get("AI_BRIDGE_WEBHOOK_URL", "").strip()
 
     def get_public_base_url(req: Request | None = None) -> str:
@@ -1524,12 +1542,16 @@ def create_app(
 
     def expire_pending_approvals() -> None:
         now = dbmod.now()
-        rows = conn.execute("SELECT id, task_id FROM approvals WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=?", (now,)).fetchall()
+        rows = conn.execute("SELECT id, task_id, tenant FROM approvals WHERE status='pending' AND expires_at IS NOT NULL AND expires_at<=?", (now,)).fetchall()
         for row in rows:
             conn.execute("UPDATE approvals SET status='expired', decided_by='system', decided_at=? WHERE id=? AND status='pending'", (now, row["id"]))
+            tenant = row["tenant"] or "default"
             if row["task_id"]:
+                task = conn.execute("SELECT tenant FROM tasks WHERE id=?", (row["task_id"],)).fetchone()
+                if task is not None:
+                    tenant = task["tenant"] or tenant
                 conn.execute("UPDATE tasks SET status='cancelled', updated_at=? WHERE id=? AND status='needs_approval'", (now, row["task_id"]))
-            audit("system", "", "expire_approval", {"approval_id": row["id"]}, "expired")
+            audit("system", "", "expire_approval", {"approval_id": row["id"]}, "expired", tenant=tenant)
         if rows:
             conn.commit()
 
@@ -1661,6 +1683,350 @@ def create_app(
 
                 _sup.reset_plane_conn(tok)
 
+    def _run_workflow_worker_once(
+        wf_id: str,
+        target_dev: str | None,
+        tenant: str,
+        steps: list[dict],
+        stop_on_failure: bool,
+        max_retries: int,
+        actor: str,
+        require_step_approval: bool = False,
+        initial_results: list[dict] | None = None,
+        start_index: int = 0,
+        workflow_approved: bool = False,
+        workflow_approval_id: str | None = None,
+    ):
+        from .workflow_dag import WorkflowDAGError, normalize_workflow_steps
+        from .workflow_runtime import StepPreparationError, run_ready_dag
+
+        try:
+            steps = normalize_workflow_steps(steps)
+        except WorkflowDAGError as exc:
+            now_ts = dbmod.now()
+            conn.execute(
+                "UPDATE workflows SET status='failed', error=?, completed_at=?, updated_at=? "
+                "WHERE id=? AND status='running'",
+                (str(exc), now_ts, now_ts, wf_id),
+            )
+            conn.commit()
+            return
+
+        def _step_action(step: dict) -> str:
+            return str(step.get("action") or step.get("tool") or "").strip()
+
+        def _step_device(step: dict) -> str:
+            step_dev = str(step.get("device_id") or target_dev or "local").strip() or "local"
+            return step_dev if step_dev != "local" else str(target_dev or "local")
+
+        def _entry(index: int, step: dict, status: str, error: str | None = None) -> dict:
+            return {
+                "index": index + 1,
+                "step_id": step["step_id"],
+                "depends_on": list(step.get("depends_on") or []),
+                "name": step.get("name") or f"Step {index + 1}",
+                "action": _step_action(step),
+                "args": dict(step.get("args") or {}),
+                "role": step.get("role") or "",
+                "device_id": _step_device(step),
+                "status": status,
+                "duration_seconds": 0.0,
+                "result": None,
+                "error": error,
+            }
+
+        def _get_status() -> str:
+            row = conn.execute("SELECT status FROM workflows WHERE id=?", (wf_id,)).fetchone()
+            return str(row["status"] if row else "cancelled")
+
+        def _persist(results: list[dict], current_step: int) -> None:
+            now_ts = dbmod.now()
+            conn.execute(
+                "UPDATE workflows SET current_step=?, results_json=?, updated_at=? "
+                "WHERE id=? AND status IN ('running','paused','cancelled')",
+                (current_step, json.dumps(results), now_ts, wf_id),
+            )
+            conn.commit()
+
+        def _requires_approval(_index: int, step: dict) -> bool:
+            action = _step_action(step)
+            tier = TOOL_TIERS.get(action)
+            # A workflow-level approval may cover Tier 3 steps, but Tier 4
+            # requires an explicit approval bound to this exact action.
+            if tier is not None and tier.value >= 4:
+                return True
+            return (not workflow_approved) and (
+                bool(step.get("require_approval")) or (tier is not None and tier.value >= 3)
+            )
+
+        def _prepare_step(index: int, step: dict) -> dict | None:
+            if not _requires_approval(index, step):
+                return {"approved": False, "approval_id": None}
+
+            action = _step_action(step)
+            step_name = step.get("name") or f"Step {index + 1}"
+            app_id = uuid.uuid4().hex[:12]
+            now_ts = dbmod.now()
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO approvals (id, task_id, tool, reason, status, created_at, expires_at, policy_version, tenant) "
+                    "VALUES (?, ?, ?, ?, 'pending', ?, ?, 0, ?)",
+                    (app_id, None, action, f"Workflow {wf_id} step {index + 1} ({step_name}) requires operator approval.", now_ts, now_ts + 600, tenant),
+                )
+                approval_state = conn.execute(
+                    "UPDATE workflows SET status='waiting_approval', current_step=?, updated_at=? "
+                    "WHERE id=? AND status='running'",
+                    (index + 1, now_ts, wf_id),
+                )
+                if approval_state.rowcount != 1:
+                    conn.execute(
+                        "UPDATE approvals SET status='expired', decided_by='system', decided_at=? "
+                        "WHERE id=? AND status='pending'",
+                        (now_ts, app_id),
+                    )
+            if approval_state.rowcount != 1:
+                return None
+
+            approved = False
+            while True:
+                time.sleep(0.5)
+                wf_row = conn.execute("SELECT status FROM workflows WHERE id=?", (wf_id,)).fetchone()
+                if wf_row is None or wf_row["status"] in ("cancelled", "paused"):
+                    return None
+                approval_row = conn.execute(
+                    "SELECT status, expires_at FROM approvals WHERE id=?", (app_id,)
+                ).fetchone()
+                if approval_row is None or approval_row["status"] in ("denied", "expired"):
+                    break
+                if approval_row["expires_at"] is not None and approval_row["expires_at"] <= dbmod.now():
+                    conn.execute(
+                        "UPDATE approvals SET status='expired', decided_by='system', decided_at=? "
+                        "WHERE id=? AND status='pending'",
+                        (dbmod.now(), app_id),
+                    )
+                    conn.commit()
+                    break
+                if approval_row["status"] == "approved":
+                    approved = True
+                    break
+
+            if not approved:
+                conn.execute(
+                    "UPDATE workflows SET status='running', updated_at=? WHERE id=? AND status='waiting_approval'",
+                    (dbmod.now(), wf_id),
+                )
+                conn.commit()
+                raise StepPreparationError(f"Step {index + 1} approval denied or expired.")
+
+            approval_resume = conn.execute(
+                "UPDATE workflows SET status='running', updated_at=? WHERE id=? AND status='waiting_approval'",
+                (dbmod.now(), wf_id),
+            )
+            conn.commit()
+            if approval_resume.rowcount != 1:
+                return None
+            return {"approved": True, "approval_id": app_id}
+
+        def _execute_step(index: int, step: dict, running_entry: dict, prepared: dict | None, snapshot: list[dict]) -> dict:
+            from . import context_execution as ctxexecmod
+            from . import supervisor as _sup_bb
+
+            step_entry = dict(running_entry)
+            action = _step_action(step)
+            args = dict(step.get("args") or {})
+            verify_cfg = step.get("verify")
+            guard_cfg = step.get("guard") if isinstance(step.get("guard"), dict) else None
+            step_dev = _step_device(step)
+            bb_state = {"steps": {}, "shared": {}}
+            for previous in snapshot:
+                if isinstance(previous, dict):
+                    previous_index = int(previous.get("index") or 0)
+                    previous_id = str(previous.get("step_id") or f"step_{previous_index}")
+                    previous_output = previous.get("result")
+                    summary = str(previous_output.get("summary") if isinstance(previous_output, dict) else previous_output or "")[:400]
+                    bb_state["steps"][previous_id] = {
+                        "output": previous_output,
+                        "summary": summary,
+                        "status": previous.get("status"),
+                    }
+                    bb_state["steps"][f"step_{previous_index}"] = bb_state["steps"][previous_id]
+            args = _sup_bb.resolve_blackboard_bindings(args, bb_state)
+            step_entry["args"] = args
+            step_entry["device_id"] = step_dev
+            pre_context = ctxexecmod.capture_execution_context(
+                conn,
+                device_id=step_dev,
+                tenant=tenant,
+                live_meta=_get_device_live_meta(step_dev) if step_dev != "local" else {},
+            )
+            step_entry["pre_context"] = pre_context
+            retries_left = max(0, int(step.get("retries", max_retries)))
+            attempts_used = 0
+            success = False
+            started = time.time()
+            approved = bool((prepared or {}).get("approved"))
+            approval_id = (prepared or {}).get("approval_id")
+
+            while retries_left >= 0 and not success:
+                attempts_used += 1
+                try:
+                    if guard_cfg:
+                        guard_result = ctxexecmod.evaluate_context_guard(
+                            guard_cfg,
+                            pre_context,
+                            execute_tool_fn=_execute_workflow_step_sync,
+                            device_id=step_dev,
+                            tenant=tenant,
+                            actor=actor,
+                        )
+                        step_entry["guard_evaluation"] = guard_result
+                        if not guard_result.get("passed"):
+                            raise RuntimeError("Context guard failed: " + "; ".join(guard_result.get("reasons") or []))
+
+                    result = _execute_workflow_step_sync(
+                        action,
+                        args,
+                        step_dev,
+                        tenant,
+                        actor,
+                        workflow_approved=workflow_approved,
+                        step_approved=approved,
+                        workflow_approval_id=workflow_approval_id,
+                        step_approval_id=approval_id,
+                    )
+                    step_entry["result"] = result
+
+                    if verify_cfg and isinstance(verify_cfg, dict):
+                        expected_text = str(verify_cfg.get("text") or verify_cfg.get("expected_text") or "")
+                        expected_window = str(verify_cfg.get("window") or verify_cfg.get("expected_window") or "")
+                        timeout_seconds = float(verify_cfg.get("timeout_seconds", verify_cfg.get("wait_seconds", 8.0)))
+                        v_mode = str(verify_cfg.get("mode") or "verify").strip().lower()
+                        if v_mode in {"visual", "screenshot", "browser_compare"}:
+                            baseline = str(verify_cfg.get("baseline") or verify_cfg.get("name") or "").strip()
+                            if not baseline:
+                                raise RuntimeError("Visual verification requires verify.baseline filename.")
+                            verification = _execute_workflow_step_sync(
+                                "browser_compare_screenshot",
+                                {
+                                    "baseline": baseline,
+                                    "threshold": float(verify_cfg.get("threshold", 0.08)),
+                                    "full_page": bool(verify_cfg.get("full_page", False)),
+                                    "update_baseline": bool(verify_cfg.get("update_baseline", False)),
+                                },
+                                step_dev,
+                                tenant,
+                                actor,
+                                workflow_approved=workflow_approved,
+                                step_approved=approved,
+                                workflow_approval_id=workflow_approval_id,
+                                step_approval_id=approval_id,
+                            )
+                            step_entry["verification"] = verification
+                            if not verification.get("matched", verification.get("ok")):
+                                raise RuntimeError(f"Step visual verification failed for baseline '{baseline}' (rmse={verification.get('rmse')}).")
+                        elif expected_text or expected_window:
+                            if v_mode in {"wait", "poll", "wait_for_text"}:
+                                if not expected_text:
+                                    raise RuntimeError("Step verification mode=wait requires text.")
+                                verification = _execute_workflow_step_sync(
+                                    "wait_for_text",
+                                    {"text": expected_text, "timeout_seconds": timeout_seconds},
+                                    step_dev,
+                                    tenant,
+                                    actor,
+                                    workflow_approved=workflow_approved,
+                                    step_approved=approved,
+                                    workflow_approval_id=workflow_approval_id,
+                                    step_approval_id=approval_id,
+                                )
+                                step_entry["verification"] = verification
+                                if not verification.get("found"):
+                                    raise RuntimeError(f"Step verification failed: text '{expected_text}' not found after {timeout_seconds}s.")
+                            else:
+                                verification = _execute_workflow_step_sync(
+                                    "desktop_verify_action",
+                                    {
+                                        "expected_text": expected_text,
+                                        "expected_window": expected_window,
+                                        "wait_seconds": min(timeout_seconds, 5.0),
+                                        "capture_after": bool(verify_cfg.get("capture_after", True)),
+                                    },
+                                    step_dev,
+                                    tenant,
+                                    actor,
+                                    workflow_approved=workflow_approved,
+                                    step_approved=approved,
+                                    workflow_approval_id=workflow_approval_id,
+                                    step_approval_id=approval_id,
+                                )
+                                step_entry["verification"] = verification
+                                if not verification.get("verified", verification.get("ok")):
+                                    detail = expected_text or expected_window or "expected UI state"
+                                    raise RuntimeError(f"Step verification failed via desktop_verify_action for '{detail}'.")
+
+                    step_entry["status"] = "completed"
+                    step_entry["error"] = None
+                    success = True
+                except Exception as exc:
+                    retries_left -= 1
+                    if retries_left < 0:
+                        step_entry["status"] = "failed"
+                        step_entry["error"] = str(exc)
+                        step_entry["result"] = None
+                    else:
+                        time.sleep(1.0)
+
+            step_entry["duration_seconds"] = round(time.time() - started, 2)
+            step_entry["attempts"] = attempts_used
+            ctxexecmod.record_execution_learning(
+                conn,
+                tenant=tenant,
+                device_id=step_dev,
+                tool=action,
+                pre_context=pre_context,
+                success=success,
+                attempts_used=attempts_used,
+                error_message=str(step_entry.get("error") or ""),
+            )
+            return step_entry
+
+        run_result = run_ready_dag(
+            steps,
+            initial_results=initial_results,
+            stop_on_failure=stop_on_failure,
+            get_status=_get_status,
+            persist=_persist,
+            execute_step=_execute_step,
+            prepare_step=_prepare_step,
+            requires_approval=_requires_approval,
+            entry_factory=_entry,
+            device_for_step=_step_device,
+            shared_device_lock=getattr(conn, "device_advisory_lock", None),
+        )
+        final_status = run_result["status"]
+        if final_status in ("paused", "cancelled"):
+            return
+        final_status = "completed" if run_result["ok"] else "failed"
+        final_update = conn.execute(
+            "UPDATE workflows SET status=?, error=?, results_json=?, completed_at=?, updated_at=? "
+            "WHERE id=? AND status='running'",
+            (final_status, run_result["error"], json.dumps(run_result["results"]), dbmod.now(), dbmod.now(), wf_id),
+        )
+        conn.commit()
+        if final_update.rowcount != 1:
+            return
+        audit(
+            actor,
+            target_dev or "local",
+            "execute_workflow",
+            {"workflow_id": wf_id, "status": final_status, "steps_count": len(steps)},
+            "allowed",
+            tenant=tenant,
+        )
+
+    workflow_worker_registry_guard = threading.Lock()
+    workflow_worker_registry = {}
+
     def _run_workflow_worker(
         wf_id: str,
         target_dev: str | None,
@@ -1675,257 +2041,51 @@ def create_app(
         workflow_approved: bool = False,
         workflow_approval_id: str | None = None,
     ):
-        results = list(initial_results or [])
-        overall_ok = True
-        err_msg = ""
-
-        for idx in range(start_index, len(steps)):
-            step = steps[idx]
-            check = conn.execute("SELECT status FROM workflows WHERE id=?", (wf_id,)).fetchone()
-            if check and check["status"] == "cancelled":
+        # Pause can drain active steps asynchronously. If resume arrives in
+        # that window, serialize the new worker behind the original and reload
+        # its checkpoint so the same step is never dispatched twice.
+        with workflow_worker_registry_guard:
+            registered = workflow_worker_registry.get(wf_id)
+            worker_lock = registered[0] if registered else threading.Lock()
+            workflow_worker_registry[wf_id] = (worker_lock, (registered[1] if registered else 0) + 1)
+        worker_lock.acquire()
+        try:
+            row = conn.execute(
+                "SELECT status, results_json FROM workflows WHERE id=? AND tenant=?",
+                (wf_id, tenant),
+            ).fetchone()
+            if row is None or row["status"] != "running":
                 return
-
-            step_name = step.get("name") or f"Step {idx + 1}"
-            action = step.get("action") or step.get("tool") or ""
-            args = dict(step.get("args") or {})
-            verify_cfg = step.get("verify")
-            guard_cfg = step.get("guard") if isinstance(step.get("guard"), dict) else None
-            step_dev = str(step.get("device_id") or target_dev or "local").strip() or "local"
-            retries_left = max(0, int(step.get("retries", max_retries)))
-
-            tier_enum = TOOL_TIERS.get(action)
-            # R-P0-11: Tier >=3 steps need per-step approval by default
-            # (require_step_approval is now redundant — the default is
-            # approval for Tier >=3); a whole-workflow admin approval
-            # satisfies the requirement for every step.
-            step_needs_approval = (not workflow_approved) and (bool(step.get("require_approval")) or (tier_enum is not None and tier_enum.value >= 3))
-            approved = False
-            step_approval_id = None
-            if step_needs_approval:
-                app_id = uuid.uuid4().hex[:12]
-                now_ts = dbmod.now()
-                conn.execute(
-                    "INSERT INTO approvals (id, task_id, tool, reason, status, created_at, expires_at, policy_version, tenant) VALUES (?,?,?,?, 'pending', ?, ?, 0, ?)",
-                    (app_id, None, action, f"Workflow {wf_id} step {idx + 1} ({step_name}) requires operator approval.", now_ts, now_ts + 600, tenant),
-                )
-                conn.execute("UPDATE workflows SET status='waiting_approval', current_step=?, updated_at=? WHERE id=?", (idx + 1, now_ts, wf_id))
-                conn.commit()
-                approved = False
-                while True:
-                    time.sleep(0.5)
-                    wf_row = conn.execute("SELECT status FROM workflows WHERE id=?", (wf_id,)).fetchone()
-                    if wf_row and wf_row["status"] == "cancelled":
-                        return
-                    ap_row = conn.execute("SELECT status, expires_at FROM approvals WHERE id=?", (app_id,)).fetchone()
-                    if ap_row is None or ap_row["status"] in ("denied", "expired"):
-                        break
-                    if ap_row["expires_at"] is not None and ap_row["expires_at"] <= dbmod.now():
-                        conn.execute("UPDATE approvals SET status='expired', decided_by='system', decided_at=? WHERE id=? AND status='pending'", (dbmod.now(), app_id))
-                        conn.commit()
-                        break
-                    if ap_row["status"] == "approved":
-                        approved = True
-                        step_approval_id = app_id
-                        break
-                if not approved:
-                    step_entry = {
-                        "index": idx + 1,
-                        "name": step_name,
-                        "action": action,
-                        "args": args,
-                        "status": "failed",
-                        "duration_seconds": 0.0,
-                        "result": None,
-                        "error": f"Step {idx + 1} approval denied or expired.",
-                    }
-                    results.append(step_entry)
-                    conn.execute(
-                        "UPDATE workflows SET status='failed', error=?, results_json=?, completed_at=?, updated_at=? WHERE id=?",
-                        (step_entry["error"], json.dumps(results), dbmod.now(), dbmod.now(), wf_id),
-                    )
-                    conn.commit()
-                    return
-                conn.execute("UPDATE workflows SET status='running', updated_at=? WHERE id=?", (dbmod.now(), wf_id))
-                conn.commit()
-
-            step_entry = {
-                "index": idx + 1,
-                "name": step_name,
-                "action": action,
-                "args": args,
-                "status": "running",
-                "duration_seconds": 0.0,
-                "result": None,
-                "error": None,
-            }
-
-            conn.execute("UPDATE workflows SET current_step=?, updated_at=? WHERE id=?", (idx + 1, dbmod.now(), wf_id))
-            conn.commit()
-
-            t0 = time.time()
-            success = False
-            attempts_used = 0
-            from . import context_execution as ctxexecmod
-            from . import supervisor as _sup_bb
-
-            # Resolve any {{blackboard.step_N.*}} bindings from upstream workflow steps
-            bb_state = {"steps": {}, "shared": {}}
-            for prev_entry in results:
-                if isinstance(prev_entry, dict):
-                    p_idx = int(prev_entry.get("index") or 0)
-                    p_id = str(prev_entry.get("step_id") or f"step_{p_idx}")
-                    p_out = prev_entry.get("result")
-                    p_sum = str(p_out.get("summary") if isinstance(p_out, dict) else p_out or "")[:400]
-                    bb_state["steps"][p_id] = {"output": p_out, "summary": p_sum, "status": prev_entry.get("status")}
-                    bb_state["steps"][f"step_{p_idx}"] = bb_state["steps"][p_id]
-            args = _sup_bb.resolve_blackboard_bindings(args, bb_state)
-            step_entry["args"] = args
-            step_entry["step_id"] = step.get("step_id") or f"step_{idx + 1}"
-            step_entry["role"] = step.get("role") or ""
-            step_entry["device_id"] = step_dev
-
-            pre_ctx = ctxexecmod.capture_execution_context(
-                conn,
-                device_id=step_dev,
-                tenant=tenant,
-                live_meta=_get_device_live_meta(step_dev) if step_dev != "local" else {},
-            )
-            step_entry["pre_context"] = pre_ctx
-
-            while retries_left >= 0 and not success:
-                attempts_used += 1
+            if initial_results is not None:
                 try:
-                    if guard_cfg:
-                        guard_res = ctxexecmod.evaluate_context_guard(
-                            guard_cfg,
-                            pre_ctx,
-                            execute_tool_fn=_execute_workflow_step_sync,
-                            device_id=step_dev if step_dev != "local" else target_dev,
-                            tenant=tenant,
-                            actor=actor,
-                        )
-                        step_entry["guard_evaluation"] = guard_res
-                        if not guard_res.get("passed"):
-                            raise RuntimeError("Context guard failed: " + "; ".join(guard_res.get("reasons") or []))
-
-                    res = _execute_workflow_step_sync(
-                        action,
-                        args,
-                        step_dev if step_dev != "local" else target_dev,
-                        tenant,
-                        actor,
-                        workflow_approved=workflow_approved,
-                        step_approved=approved,
-                        workflow_approval_id=workflow_approval_id,
-                        step_approval_id=step_approval_id,
-                    )
-                    step_entry["result"] = res
-
-                    if verify_cfg and isinstance(verify_cfg, dict):
-                        v_text = str(verify_cfg.get("text") or verify_cfg.get("expected_text") or "")
-                        v_window = str(verify_cfg.get("window") or verify_cfg.get("expected_window") or "")
-                        v_timeout = float(verify_cfg.get("timeout_seconds", verify_cfg.get("wait_seconds", 8.0)))
-                        v_mode = str(verify_cfg.get("mode") or "verify").strip().lower()
-                        if v_mode in {"visual", "screenshot", "browser_compare"}:
-                            baseline = str(verify_cfg.get("baseline") or verify_cfg.get("name") or "").strip()
-                            if not baseline:
-                                raise RuntimeError("Visual verification requires verify.baseline filename.")
-                            v_res = _execute_workflow_step_sync(
-                                "browser_compare_screenshot",
-                                {
-                                    "baseline": baseline,
-                                    "threshold": float(verify_cfg.get("threshold", 0.08)),
-                                    "full_page": bool(verify_cfg.get("full_page", False)),
-                                    "update_baseline": bool(verify_cfg.get("update_baseline", False)),
-                                },
-                                target_dev,
-                                tenant,
-                                actor,
-                                workflow_approved=workflow_approved,
-                                step_approved=approved,
-                                workflow_approval_id=workflow_approval_id,
-                                step_approval_id=step_approval_id,
-                            )
-                            step_entry["verification"] = v_res
-                            if not v_res.get("matched", v_res.get("ok")):
-                                raise RuntimeError(f"Step visual verification failed for baseline '{baseline}' (rmse={v_res.get('rmse')}).")
-                        elif v_text or v_window:
-                            if v_mode in {"wait", "poll", "wait_for_text"}:
-                                if not v_text:
-                                    raise RuntimeError("Step verification mode=wait requires text.")
-                                v_res = _execute_workflow_step_sync(
-                                    "wait_for_text",
-                                    {"text": v_text, "timeout_seconds": v_timeout},
-                                    target_dev,
-                                    tenant,
-                                    actor,
-                                    workflow_approved=workflow_approved,
-                                    step_approved=approved,
-                                    workflow_approval_id=workflow_approval_id,
-                                    step_approval_id=step_approval_id,
-                                )
-                                step_entry["verification"] = v_res
-                                if not v_res.get("found"):
-                                    raise RuntimeError(f"Step verification failed: text '{v_text}' not found after {v_timeout}s.")
-                            else:
-                                # Closed-loop default: desktop_verify_action (+ post screenshot evidence).
-                                v_res = _execute_workflow_step_sync(
-                                    "desktop_verify_action",
-                                    {
-                                        "expected_text": v_text,
-                                        "expected_window": v_window,
-                                        "wait_seconds": min(v_timeout, 5.0),
-                                        "capture_after": bool(verify_cfg.get("capture_after", True)),
-                                    },
-                                    target_dev,
-                                    tenant,
-                                    actor,
-                                    workflow_approved=workflow_approved,
-                                    step_approved=approved,
-                                    workflow_approval_id=workflow_approval_id,
-                                    step_approval_id=step_approval_id,
-                                )
-                                step_entry["verification"] = v_res
-                                if not v_res.get("verified", v_res.get("ok")):
-                                    detail = v_text or v_window or "expected UI state"
-                                    raise RuntimeError(f"Step verification failed via desktop_verify_action for '{detail}'.")
-
-                    step_entry["status"] = "completed"
-                    success = True
-                except Exception as exc:
-                    retries_left -= 1
-                    if retries_left < 0:
-                        step_entry["status"] = "failed"
-                        step_entry["error"] = str(exc)
-                        overall_ok = False
-                        err_msg = str(exc)
-                    else:
-                        time.sleep(1.0)
-
-            step_entry["duration_seconds"] = round(time.time() - t0, 2)
-            step_entry["attempts"] = attempts_used
-            ctxexecmod.record_execution_learning(
-                conn,
-                tenant=tenant,
-                device_id=step_dev,
-                tool=action,
-                pre_context=pre_ctx,
-                success=success,
-                attempts_used=attempts_used,
-                error_message=str(step_entry.get("error") or ""),
+                    checkpoint = json.loads(row["results_json"] or "[]")
+                except (TypeError, ValueError):
+                    checkpoint = initial_results
+                if isinstance(checkpoint, list):
+                    initial_results = checkpoint
+            return _run_workflow_worker_once(
+                wf_id,
+                target_dev,
+                tenant,
+                steps,
+                stop_on_failure,
+                max_retries,
+                actor,
+                require_step_approval,
+                initial_results,
+                start_index,
+                workflow_approved,
+                workflow_approval_id,
             )
-            results.append(step_entry)
-
-            conn.execute("UPDATE workflows SET results_json=?, updated_at=? WHERE id=?", (json.dumps(results), dbmod.now(), wf_id))
-            conn.commit()
-
-            if not success and stop_on_failure:
-                break
-
-        final_status = "completed" if overall_ok else "failed"
-        conn.execute("UPDATE workflows SET status=?, error=?, results_json=?, completed_at=?, updated_at=? WHERE id=?", (final_status, err_msg, json.dumps(results), dbmod.now(), dbmod.now(), wf_id))
-        conn.commit()
-        audit(actor, target_dev or "local", "execute_workflow", {"workflow_id": wf_id, "status": final_status, "steps_count": len(steps)}, "allowed", tenant=tenant)
+        finally:
+            worker_lock.release()
+            with workflow_worker_registry_guard:
+                registered = workflow_worker_registry.get(wf_id)
+                if registered and registered[0] is worker_lock:
+                    if registered[1] <= 1:
+                        workflow_worker_registry.pop(wf_id, None)
+                    else:
+                        workflow_worker_registry[wf_id] = (worker_lock, registered[1] - 1)
 
     # --- Phase 3: Fleet Telemetry, Broadcast, Triggers & Schedules ---
     app.state._running = True
@@ -2079,14 +2239,19 @@ def create_app(
                     target = job["device_id"]
                     try:
                         if tool_name == "__workflow__":
-                            wf_steps = args.get("steps") or []
+                            from .workflow_dag import normalize_workflow_steps
+                            wf_steps_raw = args.get("steps") or []
+                            wf_steps = normalize_workflow_steps(wf_steps_raw) if wf_steps_raw else []
                             if wf_steps and not plane_state.is_emergency_stop(conn, app.state):
                                 wf_id = uuid.uuid4().hex[:12]
                                 wf_name = str(args.get("name") or job["name"] or "Scheduled Workflow")
+                                stop_on_failure = bool(args.get("stop_on_failure", True))
+                                max_retries = int(args.get("max_retries", 1))
                                 conn.execute(
-                                    "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, results_json, created_at, updated_at) "
-                                    "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?)",
-                                    (wf_id, wf_name, job["tenant"], target or "local", json.dumps(wf_steps), len(wf_steps), now_ts, now_ts),
+                                    "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, "
+                                    "results_json, stop_on_failure, max_retries, created_at, updated_at) "
+                                    "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?, ?, ?)",
+                                    (wf_id, wf_name, job["tenant"], target or "local", json.dumps(wf_steps), len(wf_steps), stop_on_failure, max_retries, now_ts, now_ts),
                                 )
                                 conn.commit()
                                 threading.Thread(
@@ -2096,8 +2261,8 @@ def create_app(
                                         target or None,
                                         job["tenant"],
                                         wf_steps,
-                                        bool(args.get("stop_on_failure", True)),
-                                        int(args.get("max_retries", 1)),
+                                        stop_on_failure,
+                                        max_retries,
                                         f"scheduler:{job['name']}",
                                         False,
                                         None,
@@ -2387,12 +2552,7 @@ def create_app(
     # Persistent 24/7 custom agents: CRUD endpoints plus the background runner.
     def _agent_failure_notify(event: dict) -> None:
         try:
-            url = ""
-            row = conn.execute("SELECT value FROM settings WHERE key='webhook_url'").fetchone()
-            if row is not None and row["value"]:
-                url = str(row["value"]).strip()
-            if not url:
-                url = os.environ.get("AI_BRIDGE_WEBHOOK_URL", "").strip()
+            url = get_webhook_url()
             if not url:
                 return
             send_webhook_notification(
@@ -2414,7 +2574,7 @@ def create_app(
         is_paused=lambda: bool(getattr(app.state, "emergency_stop", False)),
         failure_notifier=_agent_failure_notify,
     )
-    install_custom_agent_routes(app, conn, require_role, audit, agent_runner)
+    install_custom_agent_routes(app, conn, require_role, audit, agent_runner, resolve_request_tenant, _require_row_tenant)
     agent_runner.start()
 
     # --- Real-Time SSE Event Stream, Alerts Config, Backups & Tenants -------
@@ -2428,12 +2588,16 @@ def create_app(
             except Exception:
                 stored = {}
         env_cfg = alertsmod.get_alert_config()
+        stored_secrets = {
+            name: _decrypt_stored_webhook_secret(stored.get(name))
+            for name in ("slack_webhook", "discord_webhook", "telegram_token", "generic_webhook")
+        }
         return {
-            "slack_webhook": stored.get("slack_webhook") or env_cfg["slack_webhook"],
-            "discord_webhook": stored.get("discord_webhook") or env_cfg["discord_webhook"],
-            "telegram_token": stored.get("telegram_token") or env_cfg["telegram_token"],
+            "slack_webhook": stored_secrets["slack_webhook"] or env_cfg["slack_webhook"],
+            "discord_webhook": stored_secrets["discord_webhook"] or env_cfg["discord_webhook"],
+            "telegram_token": stored_secrets["telegram_token"] or env_cfg["telegram_token"],
             "telegram_chat_id": stored.get("telegram_chat_id") or env_cfg["telegram_chat_id"],
-            "generic_webhook": stored.get("generic_webhook") or env_cfg["generic_webhook"],
+            "generic_webhook": stored_secrets["generic_webhook"] or env_cfg["generic_webhook"],
         }
 
     def _record_alert_delivery(channel: str, event_type: str, severity: str, title: str, ok: bool, detail: str = "") -> None:

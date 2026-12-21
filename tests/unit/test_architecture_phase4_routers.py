@@ -3,8 +3,10 @@
 Route snapshot: the (method, path) set below is the literal route set of the
 committed tree at 19747b2, captured by building the app from a clean
 ``git worktree`` of that commit (``git worktree add /tmp/aib-19747b2 19747b2``)
-and dumping ``app.routes``. The refactor must not add, drop, rename or
-re-method any route. Two entries are environment-dependent and are added to
+and dumping ``app.routes``. The approved Stage 1 quick-approval safeguard adds
+one explicit POST confirmation route alongside the read-only GET. Other than
+that intentional addition, the refactor must not add, drop, rename or re-method
+routes. Two entries are environment-dependent and are added to
 the expectation only when the dashboard build exists (exactly as
 ``create_app()`` does): ``GET /{full_path:path}`` (SPA catch-all, when
 ``apps/dashboard/dist`` exists) and the ``/assets`` static mount (when
@@ -204,6 +206,7 @@ EXPECTED_ROUTES = set(
         ("POST", "/api/alerts/test"),
         ("POST", "/api/approvals/{approval_id}/decide"),
         ("POST", "/api/approvals/{approval_id}/replan"),
+        ("POST", "/api/approvals/quick/{approval_id}"),
         ("POST", "/api/audit/retention"),
         ("POST", "/api/auth/login"),
         ("POST", "/api/auth/logout"),
@@ -279,7 +282,9 @@ EXPECTED_ROUTES = set(
         ("POST", "/api/workflows"),
         ("POST", "/api/workflows/templates"),
         ("POST", "/api/workflows/{workflow_id}/cancel"),
+        ("POST", "/api/workflows/{workflow_id}/pause"),
         ("POST", "/api/workflows/{workflow_id}/retry"),
+        ("POST", "/api/workflows/{workflow_id}/resume"),
         ("POST", "/api/workflows/{workflow_id}/schedule"),
         ("POST", "/v1/chat/completions"),
         ("PUT", "/api/agent/policy"),

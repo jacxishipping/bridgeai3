@@ -97,8 +97,8 @@ def _bound_devices(conn: Any, agent: dict[str, Any]) -> list[dict[str, Any]]:
     devices: list[dict[str, Any]] = []
     for device_id in device_ids:
         row = conn.execute(
-            "SELECT id, name, hostname, os, status, last_seen FROM devices WHERE id=? AND revoked=0",
-            (device_id,),
+            "SELECT id, name, hostname, os, status, last_seen FROM devices WHERE id=? AND tenant=? AND revoked=0",
+            (device_id, str(agent.get("tenant") or "default")),
         ).fetchone()
         if row:
             devices.append(dict(row))
@@ -147,20 +147,21 @@ def _resolve_agent_mcp_servers(conn: Any, agent: dict[str, Any]) -> list[dict[st
 
     if raw_ids:
         # Explicit column loader in control/db.py — never SELECT *.
-        return dbmod.get_mcp_servers_by_ids(conn, raw_ids)
+        tenant = str(agent.get("tenant") or "default")
+        return [server for server in dbmod.get_mcp_servers_by_ids(conn, raw_ids) if str(server.get("tenant") or "default") == tenant]
     return []
 
 
-def _fleet_context_block(conn: Any, devices: list[dict[str, Any]]) -> str:
+def _fleet_context_block(conn: Any, devices: list[dict[str, Any]], tenant: str = "default") -> str:
     try:
-        pending_appr = conn.execute("SELECT COUNT(*) AS c FROM approvals WHERE status='pending'").fetchone()["c"]
+        pending_appr = conn.execute("SELECT COUNT(*) AS c FROM approvals WHERE tenant=? AND status='pending'", (tenant,)).fetchone()["c"]
         dev_ids = [d["id"] for d in devices if d.get("id")]
         failed_tasks = 0
         if dev_ids:
             placeholders = ",".join("?" for _ in dev_ids)
             failed_tasks = conn.execute(
-                f"SELECT COUNT(*) AS c FROM tasks WHERE status='failed' AND device_id IN ({placeholders})",
-                tuple(dev_ids),
+                f"SELECT COUNT(*) AS c FROM tasks WHERE tenant=? AND status='failed' AND device_id IN ({placeholders})",
+                (tenant, *dev_ids),
             ).fetchone()["c"]
         return f"\nLive Fleet Context: {pending_appr} pending human approval(s), {failed_tasks} failed task(s) on bound devices.\n"
     except Exception:
@@ -259,6 +260,8 @@ _AGENT_NATIVE_TOOLS: list[dict[str, Any]] = [
                         "items": {
                             "type": "object",
                             "properties": {
+                                "step_id": {"type": "string"},
+                                "depends_on": {"type": "array", "items": {"type": "string"}},
                                 "name": {"type": "string"},
                                 "action": {"type": "string"},
                                 "args": {"type": "object"},
@@ -277,8 +280,8 @@ _AGENT_NATIVE_TOOLS: list[dict[str, Any]] = [
 def _peer_agents_block(conn: Any, agent: dict[str, Any]) -> str:
     try:
         rows = conn.execute(
-            "SELECT id, name, instruction FROM custom_agents WHERE id!=? AND enabled=1 ORDER BY name LIMIT 12",
-            (agent.get("id") or "",),
+            "SELECT id, name, instruction FROM custom_agents WHERE tenant=? AND id!=? AND enabled=1 ORDER BY name LIMIT 12",
+            (str(agent.get("tenant") or "default"), agent.get("id") or ""),
         ).fetchall()
         if not rows:
             return ""
@@ -292,7 +295,7 @@ def _infer_memory_tags(conn: Any, agent: dict[str, Any]) -> tuple[str | None, st
     """Best-effort project/task tags from recent role-tagged tasks."""
     try:
         agent_id = str(agent.get("id") or "")
-        rows = conn.execute("SELECT args_json FROM tasks ORDER BY updated_at DESC LIMIT 40").fetchall()
+        rows = conn.execute("SELECT args_json FROM tasks WHERE tenant=? ORDER BY updated_at DESC LIMIT 40", (str(agent.get("tenant") or "default"),)).fetchall()
         for row in rows:
             try:
                 args = json.loads(row["args_json"] or "{}")
@@ -333,12 +336,13 @@ def _system_prompt(
             chunks = agent_memory.query_agent_memory(
                 conn,
                 str(agent.get("id") or ""),
+                tenant=str(agent.get("tenant") or "default"),
                 project_tag=project_tag,
                 task_tag=task_tag,
                 limit=12,
             )
             if not chunks and (project_tag or task_tag):
-                chunks = agent_memory.load_agent_memory(conn, str(agent.get("id") or ""), limit=8)
+                chunks = agent_memory.load_agent_memory(conn, str(agent.get("id") or ""), tenant=str(agent.get("tenant") or "default"), limit=8)
             chunk_block = agent_memory.format_chunks_for_prompt(chunks)
             if chunk_block:
                 chunk_block = "\n" + chunk_block
@@ -423,7 +427,10 @@ def execute_agent(
     tools_spec = build_tool_specs(tool_format="openai")
     if allowed_tools and isinstance(allowed_tools, list) and len(allowed_tools) > 0:
         tools_spec = [t for t in tools_spec if t.get("function", {}).get("name") in allowed_tools]
-    tools_spec.extend(_AGENT_NATIVE_TOOLS)
+        native_tools = [t for t in _AGENT_NATIVE_TOOLS if t.get("function", {}).get("name") in allowed_tools]
+    else:
+        native_tools = _AGENT_NATIVE_TOOLS
+    tools_spec.extend(native_tools)
 
     # 2. External MCP tools
     mcp_dispatch_map: dict[str, tuple[dict[str, Any], str]] = {}
@@ -440,7 +447,7 @@ def execute_agent(
             tools_spec.append(formatted)
             mcp_dispatch_map[q_name] = (srv, t.get("name") or "tool")
 
-    fleet_ctx = _fleet_context_block(conn, devices)
+    fleet_ctx = _fleet_context_block(conn, devices, str(agent.get("tenant") or "default"))
     peer_ctx = _peer_agents_block(conn, agent) if _depth < 2 else ""
     project_tag, task_tag = _infer_memory_tags(conn, agent)
     default_prompt = f"Run one work cycle now ({time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())} UTC). Act on the objective, then summarise what you did."
@@ -620,8 +627,8 @@ def execute_agent(
                                     if maybe in ROLES:
                                         role_for_queue = maybe
                                 t_row = conn.execute(
-                                    "SELECT * FROM custom_agents WHERE id=? OR LOWER(name)=LOWER(?) LIMIT 1",
-                                    (target_key, target_key),
+                                    "SELECT * FROM custom_agents WHERE tenant=? AND (id=? OR LOWER(name)=LOWER(?)) LIMIT 1",
+                                    (str(agent.get("tenant") or "default"), target_key, target_key),
                                 ).fetchone()
                                 if t_row is None:
                                     result = {"ok": False, "error": f"Target agent '{target_key}' not found."}
@@ -665,68 +672,115 @@ def execute_agent(
                                     }
                     elif tool_name == "agent_run_workflow":
                         wf_name = str(tool_args.get("name") or f"Agent Workflow ({agent.get('name')})").strip()
-                        wf_steps = tool_args.get("steps") if isinstance(tool_args.get("steps"), list) else []
+                        wf_steps_raw = tool_args.get("steps") if isinstance(tool_args.get("steps"), list) else []
                         wf_dev = _resolve_device(devices, tool_args.get("device")) or (devices[0]["id"] if devices else "local")
                         stop_on_fail = bool(tool_args.get("stop_on_failure", True))
-                        if not wf_steps:
+                        if not wf_steps_raw:
                             result = {"ok": False, "error": "Workflow steps list is required."}
                         else:
-                            wf_id = uuid.uuid4().hex[:12]
-                            now_ts = _now()
-                            conn.execute(
-                                "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, "
-                                "current_step, total_steps, results_json, created_at, updated_at) VALUES (?,?,?,?,?,'running',0,?,'[]',?,?)",
-                                (wf_id, wf_name, tenant, wf_dev, json.dumps(wf_steps), len(wf_steps), now_ts, now_ts),
-                            )
-                            conn.commit()
-                            wf_results = []
-                            wf_ok = True
-                            wf_err = ""
-                            for s_idx, st in enumerate(wf_steps):
-                                st_action = str(st.get("action") or "").strip()
-                                st_args = st.get("args") if isinstance(st.get("args"), dict) else {}
-                                st_name = str(st.get("name") or f"Step {s_idx + 1}")
-                                conn.execute("UPDATE workflows SET current_step=?, updated_at=? WHERE id=?", (s_idx + 1, _now(), wf_id))
+                            from .workflow_dag import WorkflowDAGError, normalize_workflow_steps, topological_order
+                            try:
+                                wf_steps = normalize_workflow_steps(wf_steps_raw)
+                                topological_order(wf_steps)
+                                # The custom-agent tool currently has no retry option; persist
+                                # the same zero-retry policy its inline runner actually uses.
+                                max_retries = 0
+                            except (WorkflowDAGError, TypeError, ValueError) as wf_exc:
+                                result = {"ok": False, "error": str(wf_exc)}
+                            else:
+                                wf_id = uuid.uuid4().hex[:12]
+                                now_ts = _now()
+                                conn.execute(
+                                    "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, "
+                                    "results_json, stop_on_failure, max_retries, created_at, updated_at) "
+                                    "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?, ?, ?)",
+                                    (wf_id, wf_name, tenant, wf_dev, json.dumps(wf_steps), len(wf_steps), stop_on_fail, max_retries, now_ts, now_ts),
+                                )
                                 conn.commit()
-                                t0 = _now()
-                                try:
-                                    st_res = tool_executor(st_action, st_args, wf_dev, tenant, actor)
-                                    wf_results.append(
-                                        {
-                                            "index": s_idx + 1,
-                                            "name": st_name,
-                                            "action": st_action,
-                                            "args": st_args,
+                                from .workflow_runtime import run_ready_dag
+
+                                def wf_status() -> str:
+                                    state = conn.execute("SELECT status FROM workflows WHERE id=?", (wf_id,)).fetchone()
+                                    return str(state["status"] if state else "cancelled")
+
+                                def wf_persist(results: list[dict], current_step: int) -> None:
+                                    conn.execute(
+                                        "UPDATE workflows SET current_step=?, results_json=?, updated_at=? "
+                                        "WHERE id=? AND status IN ('running','paused','cancelled')",
+                                        (current_step, json.dumps(results, default=str), _now(), wf_id),
+                                    )
+                                    conn.commit()
+
+                                def wf_entry(index: int, step: dict, status: str, error: str | None = None) -> dict:
+                                    step_device = str(step.get("device_id") or wf_dev).strip() or "local"
+                                    step_action = str(step.get("action") or step.get("tool") or "").strip()
+                                    return {
+                                        "index": index + 1,
+                                        "step_id": step["step_id"],
+                                        "depends_on": list(step.get("depends_on") or []),
+                                        "name": step.get("name") or f"Step {index + 1}",
+                                        "action": step_action,
+                                        "args": dict(step.get("args") or {}),
+                                        "device_id": step_device,
+                                        "status": status,
+                                        "duration_seconds": 0.0,
+                                        "result": None,
+                                        "error": error,
+                                    }
+
+                                def wf_execute(index: int, step: dict, entry: dict, _prepared: Any, _snapshot: list[dict]) -> dict:
+                                    step_device = str(step.get("device_id") or wf_dev).strip() or "local"
+                                    step_action = str(step.get("action") or step.get("tool") or "").strip()
+                                    step_args = step.get("args") if isinstance(step.get("args"), dict) else {}
+                                    started = _now()
+                                    result_entry = dict(entry)
+                                    try:
+                                        step_result = tool_executor(step_action, step_args, step_device, tenant, actor)
+                                        result_entry.update({
                                             "status": "completed",
-                                            "duration_seconds": round(_now() - t0, 2),
-                                            "result": st_res,
+                                            "duration_seconds": round(_now() - started, 2),
+                                            "result": step_result,
                                             "error": None,
-                                        }
-                                    )
-                                except Exception as st_exc:
-                                    wf_ok = False
-                                    wf_err = str(st_exc)
-                                    wf_results.append(
-                                        {
-                                            "index": s_idx + 1,
-                                            "name": st_name,
-                                            "action": st_action,
-                                            "args": st_args,
+                                        })
+                                    except Exception as step_error:
+                                        result_entry.update({
                                             "status": "failed",
-                                            "duration_seconds": round(_now() - t0, 2),
+                                            "duration_seconds": round(_now() - started, 2),
                                             "result": None,
-                                            "error": wf_err,
-                                        }
+                                            "error": str(step_error),
+                                        })
+                                    return result_entry
+
+                                run_result = run_ready_dag(
+                                    wf_steps,
+                                    stop_on_failure=stop_on_fail,
+                                    get_status=wf_status,
+                                    persist=wf_persist,
+                                    execute_step=wf_execute,
+                                    entry_factory=wf_entry,
+                                    device_for_step=lambda step: str(step.get("device_id") or wf_dev),
+                                    shared_device_lock=getattr(conn, "device_advisory_lock", None),
+                                )
+                                wf_results = run_result["results"]
+                                wf_err = run_result["error"]
+                                wf_state = wf_status()
+                                if wf_state in ("paused", "cancelled"):
+                                    fin_status = wf_state
+                                else:
+                                    fin_status = "completed" if run_result["ok"] else "failed"
+                                    conn.execute(
+                                        "UPDATE workflows SET status=?, error=?, results_json=?, completed_at=?, updated_at=? "
+                                        "WHERE id=? AND status='running'",
+                                        (fin_status, wf_err, json.dumps(wf_results, default=str), _now(), _now(), wf_id),
                                     )
-                                    if stop_on_fail:
-                                        break
-                            fin_status = "completed" if wf_ok else "failed"
-                            conn.execute(
-                                "UPDATE workflows SET status=?, error=?, results_json=?, completed_at=?, updated_at=? WHERE id=?",
-                                (fin_status, wf_err, json.dumps(wf_results, default=str), _now(), _now(), wf_id),
-                            )
-                            conn.commit()
-                            result = {"ok": wf_ok, "workflow_id": wf_id, "status": fin_status, "steps_executed": len(wf_results), "error": wf_err or None}
+                                    conn.commit()
+                                result = {
+                                    "ok": run_result["ok"] and fin_status == "completed",
+                                    "workflow_id": wf_id,
+                                    "status": fin_status,
+                                    "steps_executed": len(wf_results),
+                                    "error": wf_err or None,
+                                }
                     else:
                         req_dev = _resolve_device(devices, tool_args.get("device")) or (devices[0]["id"] if devices else "local")
                         req_tool = str(tool_args.get("tool") or "").strip()
@@ -945,8 +999,8 @@ class AgentRunner:
                 self._conn.commit()
                 return
             t_row = self._conn.execute(
-                "SELECT * FROM custom_agents WHERE id=? OR LOWER(name)=LOWER(?) LIMIT 1",
-                (target, target),
+                "SELECT * FROM custom_agents WHERE tenant=? AND (id=? OR LOWER(name)=LOWER(?)) LIMIT 1",
+                (str(task.get("tenant") or "default"), target, target),
             ).fetchone()
             if t_row is None:
                 self._conn.execute(
@@ -958,6 +1012,21 @@ class AgentRunner:
             # Temporarily ensure the role agent can run even if disabled for scheduled ticks.
             agent_dict = dict(t_row)
             agent_dict["enabled"] = 1
+            task_device_id = str(task.get("device_id") or "").strip()
+            if task_device_id:
+                device_row = self._conn.execute(
+                    "SELECT id FROM devices WHERE id=? AND tenant=? AND revoked=0",
+                    (task_device_id, str(task.get("tenant") or "default")),
+                ).fetchone()
+                if device_row is None:
+                    raise RuntimeError("Queued role task device is unavailable in this tenant.")
+                try:
+                    configured_devices = json.loads(agent_dict.get("device_ids_json") or "[]")
+                except Exception:
+                    configured_devices = []
+                if configured_devices and task_device_id not in configured_devices:
+                    raise RuntimeError("Queued role task device is not bound to this agent.")
+                agent_dict["device_ids_json"] = json.dumps([task_device_id])
             result = execute_agent(self._conn, agent_dict, self._tool_executor, user_prompt=prompt, _depth=1)
             payload = {
                 "ok": True,
@@ -1201,18 +1270,26 @@ def _audit(*args: Any, **kwargs: Any) -> None:
         pass
 
 
-def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: Any, runner: AgentRunner) -> None:
+def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: Any, runner: AgentRunner, resolve_request_tenant: Any, require_row_tenant: Any) -> None:
     """Register /api/agents CRUD, manual run and run-history endpoints."""
     global _AUDIT
     _AUDIT = audit
 
+    def _agent_row(agent_id: str, x_admin_token: str | None, x_session_token: str | None):
+        row = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Agent not found.")
+        require_row_tenant(row, x_admin_token, x_session_token)
+        return row
+
     @app.get("/api/agents")
     def list_agents(
-        tenant: str = "default",
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
+        tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
         rows = conn.execute("SELECT * FROM custom_agents WHERE tenant=? ORDER BY created_at DESC", (tenant,)).fetchall()
         return {"ok": True, "agents": [_serialize(conn, dict(r)) for r in rows]}
 
@@ -1223,9 +1300,10 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("admin", x_admin_token, x_session_token)
+        tenant = resolve_request_tenant(None, x_admin_token, x_session_token)
         if not body.name.strip() or not body.instruction.strip():
             raise HTTPException(status_code=400, detail="Name and objective cannot be empty.")
-        _validate(conn, body.provider, body.base_url, body.device_ids)
+        _validate(conn, body.provider, body.base_url, body.device_ids, tenant=tenant, mcp_server_ids=body.mcp_server_ids)
         agent_id = uuid.uuid4().hex[:12]
         now = _now()
         interval = min(MAX_INTERVAL_S, max(MIN_INTERVAL_S, int(body.interval_seconds)))
@@ -1238,7 +1316,7 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
                 agent_id,
                 body.name.strip(),
                 body.instruction.strip(),
-                "default",
+                tenant,
                 body.provider.lower().strip(),
                 (body.model or "").strip() or None,
                 (body.base_url or "").strip() or None,
@@ -1254,8 +1332,8 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
             ),
         )
         conn.commit()
-        audit(actor, "", "create_custom_agent", {"agent_id": agent_id, "name": body.name}, "allowed")
-        row = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
+        audit(actor, "", "create_custom_agent", {"agent_id": agent_id, "name": body.name}, "allowed", tenant=tenant)
+        row = conn.execute("SELECT * FROM custom_agents WHERE id=? AND tenant=?", (agent_id, tenant)).fetchone()
         return {"ok": True, "agent": _serialize(conn, dict(row))}
 
     @app.patch("/api/agents/{agent_id}")
@@ -1266,9 +1344,7 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("admin", x_admin_token, x_session_token)
-        row = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Agent not found.")
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
         if body.name is not None and not body.name.strip():
             raise HTTPException(status_code=400, detail="Name cannot be empty.")
         if body.instruction is not None and not body.instruction.strip():
@@ -1277,8 +1353,6 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         provider = (body.provider or current["provider"]).lower().strip()
         base_url = body.base_url if body.base_url is not None else current.get("base_url")
         device_ids = body.device_ids if body.device_ids is not None else json.loads(current.get("device_ids_json") or "[]")
-        if body.provider is not None or body.base_url is not None or body.device_ids is not None:
-            _validate(conn, provider, base_url, device_ids)
         interval = min(MAX_INTERVAL_S, max(MIN_INTERVAL_S, int(body.interval_seconds))) if body.interval_seconds is not None else int(current["interval_seconds"])
         enabled = current["enabled"] if body.enabled is None else (1 if body.enabled else 0)
         next_run = current["next_run_at"]
@@ -1289,10 +1363,12 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         memory = current.get("memory") if body.memory is None else body.memory
         allowed_tools = body.allowed_tools if body.allowed_tools is not None else json.loads(current.get("allowed_tools_json") or "[]")
         mcp_server_ids = body.mcp_server_ids if body.mcp_server_ids is not None else json.loads(current.get("mcp_server_ids_json") or "[]")
+        if body.provider is not None or body.base_url is not None or body.device_ids is not None or body.mcp_server_ids is not None:
+            _validate(conn, provider, base_url, device_ids, tenant=str(current.get("tenant") or "default"), mcp_server_ids=mcp_server_ids)
         conn.execute(
             "UPDATE custom_agents SET name=?, instruction=?, provider=?, model=?, base_url=?, "
             "device_ids_json=?, interval_seconds=?, enabled=?, status=?, next_run_at=?, "
-            "memory=?, consecutive_failures=?, allowed_tools_json=?, mcp_server_ids_json=?, updated_at=? WHERE id=?",
+            "memory=?, consecutive_failures=?, allowed_tools_json=?, mcp_server_ids_json=?, updated_at=? WHERE id=? AND tenant=?",
             (
                 (body.name or current["name"]).strip(),
                 (body.instruction or current["instruction"]).strip(),
@@ -1310,18 +1386,19 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
                 json.dumps(mcp_server_ids),
                 _now(),
                 agent_id,
+                str(current.get("tenant") or "default"),
             ),
         )
         if body.memory is not None and not str(body.memory or "").strip():
             try:
                 from . import agent_memory
 
-                agent_memory.clear_agent_memory(conn, agent_id)
+                agent_memory.clear_agent_memory(conn, agent_id, tenant=str(current.get("tenant") or "default"))
             except Exception:
                 pass
         conn.commit()
-        audit(actor, "", "update_custom_agent", {"agent_id": agent_id, "enabled": bool(enabled)}, "allowed")
-        updated = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
+        audit(actor, "", "update_custom_agent", {"agent_id": agent_id, "enabled": bool(enabled)}, "allowed", tenant=str(current.get("tenant") or "default"))
+        updated = conn.execute("SELECT * FROM custom_agents WHERE id=? AND tenant=?", (agent_id, str(current.get("tenant") or "default"))).fetchone()
         return {"ok": True, "agent": _serialize(conn, dict(updated))}
 
     @app.delete("/api/agents/{agent_id}")
@@ -1331,19 +1408,18 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("admin", x_admin_token, x_session_token)
-        row = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Agent not found.")
-        conn.execute("DELETE FROM agent_runs WHERE agent_id=?", (agent_id,))
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
+        tenant = str(row["tenant"] or "default")
+        conn.execute("DELETE FROM agent_runs WHERE agent_id=? AND tenant=?", (agent_id, tenant))
         try:
             from . import agent_memory
 
-            agent_memory.clear_agent_memory(conn, agent_id)
+            agent_memory.clear_agent_memory(conn, agent_id, tenant=tenant)
         except Exception:
             pass
-        conn.execute("DELETE FROM custom_agents WHERE id=?", (agent_id,))
+        conn.execute("DELETE FROM custom_agents WHERE id=? AND tenant=?", (agent_id, tenant))
         conn.commit()
-        audit(actor, "", "delete_custom_agent", {"agent_id": agent_id}, "allowed")
+        audit(actor, "", "delete_custom_agent", {"agent_id": agent_id}, "allowed", tenant=tenant)
         return {"ok": True, "agent_id": agent_id, "status": "deleted"}
 
     @app.post("/api/agents/{agent_id}/run")
@@ -1353,14 +1429,13 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("admin", x_admin_token, x_session_token)
-        row = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Agent not found.")
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
         if not row["enabled"]:
             raise HTTPException(status_code=400, detail="Start the agent before running it.")
-        conn.execute("UPDATE custom_agents SET next_run_at=?, updated_at=? WHERE id=?", (_now(), _now(), agent_id))
+        tenant = str(row["tenant"] or "default")
+        conn.execute("UPDATE custom_agents SET next_run_at=?, updated_at=? WHERE id=? AND tenant=?", (_now(), _now(), agent_id, tenant))
         conn.commit()
-        audit(actor, "", "run_custom_agent", {"agent_id": agent_id}, "allowed")
+        audit(actor, "", "run_custom_agent", {"agent_id": agent_id}, "allowed", tenant=tenant)
         return {"ok": True, "agent_id": agent_id, "status": "queued"}
 
     @app.get("/api/agents/{agent_id}/runs")
@@ -1371,10 +1446,11 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
+        agent = _agent_row(agent_id, x_admin_token, x_session_token)
         limit = min(100, max(1, int(limit)))
         rows = conn.execute(
-            "SELECT * FROM agent_runs WHERE agent_id=? ORDER BY started_at DESC LIMIT ?",
-            (agent_id, limit),
+            "SELECT * FROM agent_runs WHERE tenant=? AND agent_id=? ORDER BY started_at DESC LIMIT ?",
+            (str(agent["tenant"] or "default"), agent_id, limit),
         ).fetchall()
         out = []
         for row in rows:
@@ -1396,12 +1472,10 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
-        row = conn.execute("SELECT id FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Agent not found.")
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
         from . import agent_memory
 
-        chunks = agent_memory.query_agent_memory(conn, agent_id, project_tag=project, task_tag=task, limit=limit)
+        chunks = agent_memory.query_agent_memory(conn, agent_id, tenant=str(row["tenant"] or "default"), project_tag=project, task_tag=task, limit=limit)
         return {"ok": True, "agent_id": agent_id, "chunks": chunks, "project": project, "task": task}
 
     @app.post("/api/agents/{agent_id}/memory/chunks")
@@ -1412,9 +1486,7 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
-        row = conn.execute("SELECT id, tenant, memory FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Agent not found.")
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
         content = (body.content or "").strip()
         if not content:
             raise HTTPException(status_code=400, detail="content is required.")
@@ -1435,8 +1507,8 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         if len(updated_mem) > 8000:
             updated_mem = updated_mem[-8000:]
         conn.execute(
-            "UPDATE custom_agents SET memory=?, updated_at=? WHERE id=?",
-            (updated_mem, _now(), agent_id),
+            "UPDATE custom_agents SET memory=?, updated_at=? WHERE id=? AND tenant=?",
+            (updated_mem, _now(), agent_id, str(row["tenant"] or "default")),
         )
         conn.commit()
         audit(
@@ -1445,6 +1517,7 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
             "agent_memory_append",
             {"agent_id": agent_id, "project": body.project, "task": body.task},
             "allowed",
+            tenant=str(row["tenant"] or "default"),
         )
         return {"ok": True, "agent_id": agent_id, "chunk": chunk}
 
@@ -1457,16 +1530,15 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
-        row = conn.execute("SELECT id FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Agent not found.")
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
+        tenant = str(row["tenant"] or "default")
         from . import agent_memory
 
-        cleared = agent_memory.clear_agent_memory(conn, agent_id, project_tag=project, task_tag=task)
+        cleared = agent_memory.clear_agent_memory(conn, agent_id, tenant=tenant, project_tag=project, task_tag=task)
         if not project and not task:
             conn.execute(
-                "UPDATE custom_agents SET memory='', updated_at=? WHERE id=?",
-                (_now(), agent_id),
+                "UPDATE custom_agents SET memory='', updated_at=? WHERE id=? AND tenant=?",
+                (_now(), agent_id, tenant),
             )
             conn.commit()
         audit(
@@ -1475,6 +1547,7 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
             "agent_memory_clear",
             {"agent_id": agent_id, "deleted": cleared.get("deleted"), "project": project, "task": task},
             "allowed",
+            tenant=tenant,
         )
         return cleared
 
@@ -1486,15 +1559,14 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
-        row = conn.execute("SELECT * FROM custom_agents WHERE id=?", (agent_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Agent not found.")
+        row = _agent_row(agent_id, x_admin_token, x_session_token)
         agent_dict = dict(row)
+        tenant = str(agent_dict.get("tenant") or "default")
         started = _now()
         run_id = uuid.uuid4().hex[:12]
         conn.execute(
             "INSERT INTO agent_runs (id, agent_id, tenant, status, started_at) VALUES (?,?,?,'running',?)",
-            (run_id, agent_id, str(agent_dict.get("tenant") or "default"), started),
+            (run_id, agent_id, tenant, started),
         )
         conn.commit()
         try:
@@ -1504,9 +1576,13 @@ def install_custom_agent_routes(app: Any, conn: Any, require_role: Any, audit: A
                 "UPDATE agent_runs SET status='completed', finished_at=?, duration_ms=?, response=?, steps_json=? WHERE id=?",
                 (finished, int((finished - started) * 1000), str(res.get("response") or "")[:20000], json.dumps(res.get("steps") or [], default=str), run_id),
             )
-            conn.execute("UPDATE custom_agents SET run_count=run_count+1, last_run_at=?, last_result=?, updated_at=? WHERE id=?", (finished, str(res.get("response") or "")[:4000], finished, agent_id))
+            conn.execute(
+                "UPDATE custom_agents SET run_count=run_count+1, last_run_at=?, last_result=?, updated_at=? "
+                "WHERE id=? AND tenant=?",
+                (finished, str(res.get("response") or "")[:4000], finished, agent_id, tenant),
+            )
             conn.commit()
-            audit(actor, "", "ask_custom_agent", {"agent_id": agent_id, "prompt": body.prompt[:500]}, "allowed")
+            audit(actor, "", "ask_custom_agent", {"agent_id": agent_id, "prompt": body.prompt[:500]}, "allowed", tenant=tenant)
             return {"ok": True, "run_id": run_id, **res}
         except Exception as exc:
             finished = _now()
@@ -1561,12 +1637,16 @@ def _serialize(conn: Any, agent: dict[str, Any]) -> dict[str, Any]:
         device_ids = json.loads(out.pop("device_ids_json", "[]") or "[]")
     except Exception:
         device_ids = []
-    out["device_ids"] = device_ids
+    tenant = str(agent.get("tenant") or "default")
     out["enabled"] = bool(out.get("enabled"))
     devices = []
+    visible_device_ids = []
     for device_id in device_ids:
-        row = conn.execute("SELECT id, name, hostname, os, status FROM devices WHERE id=?", (device_id,)).fetchone()
-        devices.append(dict(row) if row else {"id": device_id, "name": device_id, "status": "missing"})
+        row = conn.execute("SELECT id, name, hostname, os, status FROM devices WHERE id=? AND tenant=?", (device_id, tenant)).fetchone()
+        if row:
+            devices.append(dict(row))
+            visible_device_ids.append(device_id)
+    out["device_ids"] = visible_device_ids
     out["devices"] = devices
 
     try:
@@ -1579,16 +1659,15 @@ def _serialize(conn: Any, agent: dict[str, Any]) -> dict[str, Any]:
         mcp_server_ids = json.loads(out.pop("mcp_server_ids_json", "[]") or "[]")
     except Exception:
         mcp_server_ids = []
-    out["mcp_server_ids"] = mcp_server_ids
-
     # Attach detailed MCP servers metadata
     mcp_servers = []
     if mcp_server_ids:
         placeholders = ",".join("?" for _ in mcp_server_ids)
         rows = conn.execute(
-            f"SELECT id, name, url, transport, status, tools_json, enabled FROM mcp_servers WHERE id IN ({placeholders})",
-            tuple(mcp_server_ids),
+            f"SELECT id, name, url, transport, status, tools_json, enabled FROM mcp_servers WHERE tenant=? AND id IN ({placeholders})",
+            (tenant, *mcp_server_ids),
         ).fetchall()
+        out["mcp_server_ids"] = [row["id"] for row in rows]
         for r in rows:
             m = dict(r)
             try:
@@ -1598,12 +1677,14 @@ def _serialize(conn: Any, agent: dict[str, Any]) -> dict[str, Any]:
             m["tools_count"] = len(t_list)
             m["tools"] = t_list
             mcp_servers.append(m)
+    else:
+        out["mcp_server_ids"] = []
     out["mcp_servers"] = mcp_servers
 
     return out
 
 
-def _validate(conn: Any, provider: str, base_url: str | None, device_ids: list[str]) -> None:
+def _validate(conn: Any, provider: str, base_url: str | None, device_ids: list[str], *, tenant: str = "default", mcp_server_ids: list[str] | None = None) -> None:
     p = (provider or "").lower().strip()
     if p not in PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Unknown provider '{provider}'.")
@@ -1619,5 +1700,15 @@ def _validate(conn: Any, provider: str, base_url: str | None, device_ids: list[s
     if not device_ids:
         raise HTTPException(status_code=400, detail="Assign at least one device to the agent.")
     for device_id in device_ids:
-        if not conn.execute("SELECT id FROM devices WHERE id=? AND revoked=0", (device_id,)).fetchone():
+        if not conn.execute("SELECT id FROM devices WHERE id=? AND tenant=? AND revoked=0", (device_id, tenant)).fetchone():
             raise HTTPException(status_code=400, detail=f"Device not found: {device_id}")
+    server_ids = [str(server_id) for server_id in (mcp_server_ids or []) if str(server_id)]
+    if server_ids:
+        placeholders = ",".join("?" for _ in server_ids)
+        rows = conn.execute(
+            f"SELECT id FROM mcp_servers WHERE tenant=? AND id IN ({placeholders})",
+            (tenant, *server_ids),
+        ).fetchall()
+        found = {str(row["id"]) for row in rows}
+        if set(server_ids) - found:
+            raise HTTPException(status_code=400, detail="One or more MCP servers are unavailable in this tenant.")

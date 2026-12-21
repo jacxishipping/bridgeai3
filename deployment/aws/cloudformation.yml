@@ -382,7 +382,7 @@ Resources:
             chown -R ubuntu:ubuntu /opt/ai-bridge
 
             # Write .env.production
-            cat > /opt/ai-bridge/.env.production << 'ENVEOF'
+            cat > /opt/ai-bridge/.env.production << ENVEOF
             DOMAIN=${DomainName}
             ACME_EMAIL=admin@${DomainName}
             POSTGRES_PASSWORD=$(aws ssm get-parameter --name /ai-bridge/${AWS::StackName}/db-password --with-decryption --query Parameter.Value --output text)

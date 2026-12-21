@@ -50,7 +50,7 @@ def _git_output(repo_root: Path, *args: str) -> str:
 
 
 def build_migration_rollback_plan(repo_root: Path) -> dict[str, Any]:
-    mig_dir = repo_root / "migrations"
+    mig_dir = repo_root / "control_plane_migrations"
     up_files = sorted(p.name for p in mig_dir.glob("[0-9][0-9][0-9]_*.sql"))
     down_files = sorted(p.name for p in mig_dir.glob("down_*.sql"))
     down_versions = {name.split("_")[1] for name in down_files if len(name.split("_")) >= 2}

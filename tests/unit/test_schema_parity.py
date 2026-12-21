@@ -70,6 +70,18 @@ def test_canonical_default_epoch_now():
     assert mod._canonical_default("extract(epoch from now())") == "epoch_now()"
 
 
+def test_canonical_default_boolean_literals_match_sqlite_integers():
+    """PostgreSQL booleans correspond to SQLite's integer 1/0 defaults."""
+    mod = _load_parity()
+    assert mod._canonical_default("TRUE") == "1"
+    assert mod._canonical_default("true") == "1"
+    assert mod._canonical_default("FALSE") == "0"
+    assert mod._canonical_default("false") == "0"
+    # Quoted string defaults are values, not SQL boolean literals.
+    assert mod._canonical_default("'TRUE'") == "'TRUE'"
+    assert mod._canonical_default("'false'::text") == "'false'"
+
+
 def test_pg_index_cols_strip_direction():
     """Gate 16: pg_get_indexdef renders DESC; SQLite's index_info does
     not report direction, so the comparison must ignore it."""

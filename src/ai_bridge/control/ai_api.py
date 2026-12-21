@@ -761,6 +761,31 @@ TOOL_CATALOG["capture_desktop_screenshot"] = {
     "description": "Alias for take_screenshot: captures desktop display on target device.",
 }
 
+# These names have historical schemas but no handler in the local dispatcher.
+# Keeping them in the public/agent catalogue causes tool calls that can only
+# fail at execution time; restore an entry only with a tested dispatcher path.
+_UNIMPLEMENTED_LOCAL_TOOLS = frozenset(
+    {
+        "close_window",
+        "focus_element",
+        "get_active_window",
+        "invoke_element",
+        "kill_process",
+        "list_directory",
+        "list_drives",
+        "maximize_window",
+        "minimize_window",
+        "move_resize_window",
+        "read_pc_file",
+        "restore_window",
+        "run_powershell",
+        "set_element_value",
+        "write_pc_file",
+    }
+)
+for _tool_name in _UNIMPLEMENTED_LOCAL_TOOLS:
+    TOOL_CATALOG.pop(_tool_name, None)
+
 
 def _obj_schema(props: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"type": "object", "properties": props}
@@ -1184,7 +1209,20 @@ _ADDITIONAL_TOOL_SPECS: dict[str, dict[str, Any]] = {
     "supervisor_enqueue_handoff": {
         "description": "Enqueue a staged Supervisor multi-role handoff pipeline.",
         "category": "agents",
-        "parameters": _obj_schema({"goal": {"type": "string"}, "profile": {"type": "string", "default": "code"}, "device_id": {"type": "string"}}, ["goal"]),
+        "parameters": _obj_schema(
+            {
+                "goal": {"type": "string"},
+                "profile": {"type": "string", "default": "code"},
+                "device_id": {"type": "string"},
+                "tenant": {"type": "string"},
+                "mode": {
+                    "type": "string",
+                    "enum": ["gated", "fanout"],
+                    "description": "Optional; generated auto DAGs default to fanout, other profiles to gated.",
+                },
+            },
+            ["goal", "device_id"],
+        ),
     },
     "supervisor_recover_role_tasks": {
         "description": "Recover and re-queue failed role tasks on a target device.",

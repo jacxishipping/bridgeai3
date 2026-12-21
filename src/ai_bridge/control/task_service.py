@@ -51,6 +51,7 @@ from . import db as dbmod
 from . import plane_state
 
 _APPROVAL_TTL_ENV = "AI_BRIDGE_APPROVAL_TTL_SECONDS"
+_WORKFLOW_APPROVAL_BINDING_PREFIX = "workflow_approval_binding."
 
 
 def _row_get(row: Any, key: str, default: Any = None) -> Any:
@@ -154,19 +155,30 @@ def resolve_tenant(
     return own
 
 
-def verify_workflow_approval(conn: Any, approval_id: str | None) -> bool:
+def verify_workflow_approval(
+    conn: Any,
+    approval_id: str | None,
+    workflow_id: str | None = None,
+    tenant: str | None = None,
+) -> bool:
     """True iff ``approval_id`` is an approved whole-workflow approval.
 
     A whole-workflow approval is an ``approvals`` row for tool
     ``execute_workflow`` (or ``workflow``), status ``approved``,
     unexpired, decided by a named admin. It covers the workflow as
     submitted — it does not bypass per-step policy, it only satisfies
-    the per-step approval requirement (R-P0-11).
+    the per-step approval requirement (R-P0-11). The first valid use
+    binds the approval to the given workflow ID and tenant using the
+    existing settings key/value table; subsequent uses must match both.
+
+    ``workflow_id`` and ``tenant`` are optional only for source
+    compatibility with older internal callers. Without both, verification
+    fails closed because the approval cannot be safely bound.
     """
-    if not approval_id:
+    if not approval_id or not workflow_id or not tenant:
         return False
     row = conn.execute(
-        "SELECT status, tool, expires_at, decided_by FROM approvals WHERE id=?",
+        "SELECT status, tool, expires_at, decided_by, tenant FROM approvals WHERE id=?",
         (approval_id,),
     ).fetchone()
     if row is None:
@@ -180,7 +192,40 @@ def verify_workflow_approval(conn: Any, approval_id: str | None) -> bool:
         return False
     if not (_row_get(row, "decided_by") or "").strip():
         return False
-    return True
+    # Approval rows are tenant-owned, so missing/empty tenant metadata is
+    # not treated as a legacy wildcard. This prevents cross-tenant use.
+    if _row_get(row, "tenant") != tenant:
+        return False
+
+    binding_key = f"{_WORKFLOW_APPROVAL_BINDING_PREFIX}{approval_id}"
+    binding = json.dumps(
+        {"workflow_id": workflow_id, "tenant": tenant},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    # A no-op on key conflict makes the first accepted workflow the sole
+    # owner of this approval. The caller's workflow-creation transaction
+    # keeps the claim atomic with inserting the workflow record.
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT (key) DO NOTHING",
+        (binding_key, binding),
+    )
+    bound_row = conn.execute(
+        "SELECT value FROM settings WHERE key=?", (binding_key,)
+    ).fetchone()
+    raw_binding = _row_get(bound_row, "value")
+    if not raw_binding:
+        return False
+    try:
+        stored_binding = json.loads(str(raw_binding))
+    except (TypeError, json.JSONDecodeError):
+        return False
+    return (
+        isinstance(stored_binding, dict)
+        and stored_binding.get("workflow_id") == workflow_id
+        and stored_binding.get("tenant") == tenant
+    )
 
 
 def _load_stored_effective_policy(conn: Any, device_row: Any) -> dict[str, Any]:
@@ -193,10 +238,10 @@ def _load_stored_effective_policy(conn: Any, device_row: Any) -> dict[str, Any]:
     }
     try:
         p_row = conn.execute(
-            "SELECT rules_json FROM policies ORDER BY version DESC LIMIT 1"
+            "SELECT policy_json FROM policies ORDER BY version DESC LIMIT 1"
         ).fetchone()
         if p_row is not None:
-            raw_rules = _row_get(p_row, "rules_json")
+            raw_rules = _row_get(p_row, "policy_json")
             parsed = json.loads(raw_rules) if isinstance(raw_rules, str) else raw_rules
             if isinstance(parsed, dict):
                 base.update(parsed)

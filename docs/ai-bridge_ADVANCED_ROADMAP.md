@@ -257,7 +257,7 @@ flowchart TB
 
 ### Phase 7 — Durable memory, health, live activity
 
-**Status: SHIPPED** (deep) — `plane_state.py`, `migrations/011_orchestration_plane_state.sql`, `agent_memory.py` (project/task tags + `/api/agents/{id}/memory/chunks`), `fleet_health.py` + `GET /api/fleet/health`, `live_activity.py` (role-tagged tasks, running agents, recent failures) on `/api/activity/live` + SSE; Prometheus `aibridge_stale_heartbeat_devices` + `aibridge_advanced_phase_depth`; dashboard **Live fleet pulse** on `LiveControlView`.
+**Status: SHIPPED** (deep) — `plane_state.py`, `control_plane_migrations/011_orchestration_plane_state.sql`, `agent_memory.py` (project/task tags + `/api/agents/{id}/memory/chunks`), `fleet_health.py` + `GET /api/fleet/health`, `live_activity.py` (role-tagged tasks, running agents, recent failures) on `/api/activity/live` + SSE; Prometheus `aibridge_stale_heartbeat_devices` + `aibridge_advanced_phase_depth`; dashboard **Live fleet pulse** on `LiveControlView`.
 
 **Goals:** Survive restarts; fleet health beyond demo metrics.
 

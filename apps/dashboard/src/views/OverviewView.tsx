@@ -193,11 +193,11 @@ export function OverviewView({
         }}
       >
         <div>
-          <h1 className="page-title">
+          <h1 className="page-title text-balance">
             Fleet Overview
           </h1>
-          <p className="page-sub">
-            Real-time control plane telemetry, active nodes, and recent execution stream.
+          <p className="page-sub text-pretty">
+            Live fleet status, telemetry, and recent activity from the control plane.
           </p>
         </div>
 
@@ -265,12 +265,12 @@ export function OverviewView({
           change so a screen reader is not left staring at a moving number. */}
       <div className="kpi-grid">
         <SurfaceCard className="stat">
-          <span className="stat-label">Enrolled nodes</span>
+          <span className="stat-label">Online nodes</span>
           <span className="stat-value tnum" aria-live="polite">
             {onlineDevices}
           </span>
           <span className="stat-delta">
-            of {devices.length} reporting
+            of {devices.length} enrolled
             {reportingNodes > 0 ? ` · ${reportingNodes} with telemetry` : ""}
           </span>
         </SurfaceCard>
@@ -448,7 +448,7 @@ export function OverviewView({
                 {devices.length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ color: "var(--text-muted)", textAlign: "center", padding: 24 }}>
-                      No devices enrolled yet. Enroll a node from Fleet &amp; Nodes.
+                      Your fleet is empty. Use the enrollment action above to add the first node.
                     </td>
                   </tr>
                 ) : (

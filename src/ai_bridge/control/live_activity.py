@@ -79,19 +79,26 @@ def _group_handoffs(items: list[dict[str, Any]], failures: list[dict[str, Any]])
     return list(buckets.values())[:20]
 
 
-def build_live_activity(conn: Any, app_state: Any, *, limit: int = 50) -> dict[str, Any]:
+def build_live_activity(
+    conn: Any,
+    app_state: Any,
+    *,
+    limit: int = 50,
+    tenant: str = "default",
+    include_global_status: bool = False,
+) -> dict[str, Any]:
     limit = max(1, min(200, int(limit)))
     task_rows = conn.execute(
         "SELECT id, device_id, tool, status, args_json, updated_at FROM tasks "
-        "WHERE status IN ('running', 'queued') ORDER BY updated_at DESC LIMIT ?",
-        (limit,),
+        "WHERE tenant=? AND status IN ('running', 'queued') ORDER BY updated_at DESC LIMIT ?",
+        (tenant, limit),
     ).fetchall()
     active_items = [_enrich_task_row(r) for r in task_rows]
 
     fail_rows = conn.execute(
         "SELECT id, device_id, tool, status, args_json, updated_at, result FROM tasks "
-        "WHERE status IN ('failed', 'timed_out') ORDER BY updated_at DESC LIMIT ?",
-        (min(30, limit),),
+        "WHERE tenant=? AND status IN ('failed', 'timed_out') ORDER BY updated_at DESC LIMIT ?",
+        (tenant, min(30, limit)),
     ).fetchall()
     recent_failures = []
     for r in fail_rows:
@@ -102,9 +109,9 @@ def build_live_activity(conn: Any, app_state: Any, *, limit: int = 50) -> dict[s
 
     agent_rows = conn.execute(
         "SELECT id, name, status, last_run_at, last_error, consecutive_failures, enabled "
-        "FROM custom_agents WHERE status='running' OR (enabled=1 AND consecutive_failures > 0) "
+        "FROM custom_agents WHERE tenant=? AND (status='running' OR (enabled=1 AND consecutive_failures > 0)) "
         "ORDER BY updated_at DESC LIMIT ?",
-        (min(40, limit),),
+        (tenant, min(40, limit)),
     ).fetchall()
     running_agents = [
         {
@@ -132,7 +139,9 @@ def build_live_activity(conn: Any, app_state: Any, *, limit: int = 50) -> dict[s
     role_agents = []
     try:
         role_rows = conn.execute(
-            "SELECT id, name, enabled, status FROM custom_agents WHERE id LIKE 'agent-role-%' ORDER BY name"
+            "SELECT id, name, enabled, status FROM custom_agents "
+            "WHERE tenant=? AND id LIKE 'agent-role-%' ORDER BY name",
+            (tenant,),
         ).fetchall()
         role_agents = [
             {
@@ -157,6 +166,6 @@ def build_live_activity(conn: Any, app_state: Any, *, limit: int = 50) -> dict[s
         "role_agents": role_agents,
         "handoffs": handoffs,
         "emergency_stop": plane_state.is_emergency_stop(conn, app_state),
-        "last_stale_sweep": sweep,
+        "last_stale_sweep": sweep if include_global_status else None,
         "ts": dbmod.now(),
     }

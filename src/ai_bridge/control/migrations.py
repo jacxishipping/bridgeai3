@@ -46,13 +46,16 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import sysconfig
 import time
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger("ai_bridge.migrations")
 
-MIGRATIONS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "migrations"
+_SOURCE_MIGRATIONS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "control_plane_migrations"
+_INSTALLED_MIGRATIONS_DIR = Path(sysconfig.get_path("data")) / "share" / "ai-bridge" / "migrations"
+MIGRATIONS_DIR = _SOURCE_MIGRATIONS_DIR if _SOURCE_MIGRATIONS_DIR.is_dir() else _INSTALLED_MIGRATIONS_DIR
 
 _ONLY_RE = re.compile(r"^\s*--\s*@only:\s*(postgres|postgresql|sqlite)\s*$", re.IGNORECASE)
 _REQUIRES_TABLE_RE = re.compile(r"^\s*--\s*@requires-table:\s*([A-Za-z_][A-Za-z0-9_]*)\s*$", re.IGNORECASE)
@@ -418,18 +421,11 @@ def run_migrations(conn: Any, dialect: str = "sqlite", migrations_dir: Path | No
     if not mdir.exists():
         raise FileNotFoundError(
             f"Migrations directory not found at {mdir}; refusing to start "
-            "with an unverified schema (DB-08). Restore the migrations/ "
+            "with an unverified schema (DB-08). Restore the control_plane_migrations/ "
             "directory from the release before starting the control plane."
         )
 
-    pg_locked = False
-    if dialect == "postgres":
-        try:
-            conn.execute("SELECT pg_advisory_lock(719283744)")
-            pg_locked = True
-        except Exception:
-            pg_locked = False
-    try:
+    def _apply_pending() -> list[str]:
         ensure_migrations_table(conn, dialect)
         applied = get_applied_versions(conn)
 
@@ -440,6 +436,18 @@ def run_migrations(conn: Any, dialect: str = "sqlite", migrations_dir: Path | No
             version = fpath.stem.split("_")[0]
             if version in applied:
                 continue
+            version_number = int(version)
+            later_applied = sorted(
+                (item for item in applied if item.isdigit() and int(item) > version_number),
+                key=int,
+            )
+            if later_applied:
+                raise RuntimeError(
+                    f"Migration history is out of order: {fpath.name} is pending but later "
+                    f"migration(s) {', '.join(later_applied)} are recorded as applied. "
+                    "Refusing to run a rebuild that could discard later schema fields; "
+                    "reconcile the database migration history before startup."
+                )
 
             raw_sql = fpath.read_text(encoding="utf-8")
             logger.info("Applying database migration [%s] %s ...", version, fpath.name)
@@ -453,12 +461,15 @@ def run_migrations(conn: Any, dialect: str = "sqlite", migrations_dir: Path | No
                 raise
 
         return newly_applied
-    finally:
-        if pg_locked:
-            try:
-                conn.execute("SELECT pg_advisory_unlock(719283744)")
-            except Exception:
-                pass
+
+    if dialect in ("postgres", "postgresql"):
+        # Transaction-scoped advisory locks stay on the backend connection
+        # pinned by Database.transaction(), unlike session locks acquired by
+        # separate pooled execute() calls.
+        with conn.transaction():
+            conn.execute("SELECT pg_advisory_xact_lock(719283744)")
+            return _apply_pending()
+    return _apply_pending()
 
 
 def run_down_migration(

@@ -295,12 +295,13 @@ def run_supervisor_handoff_enqueue(
     tenant: str,
     goal: str,
     profile: str = "code",
-    mode: str = "gated",
+    mode: str | None = None,
     custom_steps: list[dict[str, Any]] | None = None,
 ) -> dict:
-    """Enqueue a supervised handoff. Default mode=gated enqueues only the first step."""
+    """Enqueue a supervised handoff; generated independent DAGs default to fanout."""
     profile = (profile or "code").strip().lower()
-    mode = (mode or "gated").strip().lower()
+    generated_auto_dag = profile == "auto" and not (custom_steps and isinstance(custom_steps, list))
+    mode = (mode or ("fanout" if generated_auto_dag else "gated")).strip().lower()
     if mode not in {"gated", "fanout"}:
         raise ValueError("mode must be 'gated' or 'fanout'")
     if custom_steps and isinstance(custom_steps, list):
@@ -596,7 +597,7 @@ def sweep_stuck_handoffs(conn: Any, *, limit: int = 50) -> dict[str, Any]:
     return {"scanned": scanned, "advanced": advanced, "skipped": skipped, "errors": errors}
 
 
-def handoff_status(conn: Any, handoff_id: str) -> dict:
+def handoff_status(conn: Any, handoff_id: str, *, tenant: str = "default") -> dict:
     """Summarize child tasks for a handoff id.
 
     PERF-07: queries ``WHERE handoff_id=?`` on the migration-015 index
@@ -611,13 +612,14 @@ def handoff_status(conn: Any, handoff_id: str) -> dict:
     if indexed:
         rows = conn.execute(
             "SELECT id, device_id, tool, status, args_json, created_at, updated_at, result FROM tasks "
-            "WHERE handoff_id=? ORDER BY created_at ASC",
-            (handoff_id,),
+            "WHERE handoff_id=? AND tenant=? ORDER BY created_at ASC",
+            (handoff_id, tenant),
         ).fetchall()
     else:
         rows = conn.execute(
             "SELECT id, device_id, tool, status, args_json, created_at, updated_at, result FROM tasks "
-            "ORDER BY created_at ASC"
+            "WHERE tenant=? ORDER BY created_at ASC",
+            (tenant,),
         ).fetchall()
     children: list[dict] = []
     blocked_reason = None
@@ -682,15 +684,22 @@ def handoff_status(conn: Any, handoff_id: str) -> dict:
         "blocked_reason": blocked_reason,
         "tasks": children,
         "count": len(children),
-        "blackboard": get_handoff_blackboard(conn, handoff_id),
+        "blackboard": get_handoff_blackboard(conn, handoff_id) if children else {"steps": {}, "shared": {}},
     }
 
 
-def recover_failed_role_tasks(conn: Any, *, role: str, device_id: str | None = None) -> dict:
+def recover_failed_role_tasks(
+    conn: Any,
+    *,
+    role: str,
+    device_id: str | None = None,
+    tenant: str = "default",
+) -> dict:
     """Re-queue failed tasks that were tagged with a given role."""
     role = (role or "").strip().lower()
     rows = conn.execute(
-        "SELECT id, device_id, tool, args_json, tenant FROM tasks WHERE status='failed'"
+        "SELECT id, device_id, tool, args_json FROM tasks WHERE status='failed' AND tenant=?",
+        (tenant,),
     ).fetchall()
     requeued: list[str] = []
     for row in rows:
@@ -700,11 +709,13 @@ def recover_failed_role_tasks(conn: Any, *, role: str, device_id: str | None = N
         if device_id and row["device_id"] != device_id:
             continue
         now = dbmod.now()
-        conn.execute(
-            "UPDATE tasks SET status='queued', result=NULL, updated_at=? WHERE id=?",
-            (now, row["id"]),
+        updated = conn.execute(
+            "UPDATE tasks SET status='queued', result=NULL, updated_at=? "
+            "WHERE id=? AND tenant=? AND status='failed'",
+            (now, row["id"], tenant),
         )
-        requeued.append(row["id"])
+        if updated.rowcount == 1:
+            requeued.append(row["id"])
     if requeued:
         conn.commit()
     return {"ok": True, "role": role, "requeued": requeued, "count": len(requeued)}
@@ -770,7 +781,7 @@ def dispatch_supervisor_enqueue_handoff(args: dict) -> dict:
     tenant = str(args.get("tenant") or "default")
     goal = str(args.get("goal") or "")
     profile = str(args.get("profile") or "code")
-    mode = str(args.get("mode") or "gated")
+    mode = str(args.get("mode") or "") or None
     return run_supervisor_handoff_enqueue(
         conn,
         device_id=device_id,
@@ -793,7 +804,8 @@ def dispatch_supervisor_recover(args: dict) -> dict:
         raise ValueError("role is required")
     device_id = args.get("device_id") or args.get("device")
     device_id = str(device_id).strip() if device_id else None
-    return recover_failed_role_tasks(conn, role=role, device_id=device_id)
+    tenant = str(args.get("tenant") or "default")
+    return recover_failed_role_tasks(conn, role=role, device_id=device_id, tenant=tenant)
 
 
 # ---------------------------------------------------------------------------
@@ -996,11 +1008,8 @@ def plan_goal_dag(
     for idx, st in enumerate(base_steps):
         tool_name = normalize_tool_name(st["tool"])
         step_id = f"step_{idx + 1}"
-        prev_id = f"step_{idx}" if idx > 0 else None
         step_args = dict(st.get("args") or {})
         step_args["goal"] = clean_goal
-        if prev_id:
-            step_args["_upstream_context"] = f"{{{{blackboard.{prev_id}.summary}}}}"
 
         # Assign target device (supports multi-device orchestration if target_devices provided)
         assigned_device = device_id or "local"
@@ -1030,7 +1039,7 @@ def plan_goal_dag(
             "tool": tool_name,
             "action": tool_name,
             "args": step_args,
-            "depends_on": [prev_id] if prev_id else [],
+            "depends_on": [],
             "tier": tier_val,
             "requires_approval": requires_approval,
             "guard": guard,
@@ -1044,7 +1053,6 @@ def plan_goal_dag(
         s["tool"] == "desktop_a11y_snapshot" for s in dynamic_steps
     ):
         next_idx = len(dynamic_steps) + 1
-        prev_id = f"step_{next_idx - 1}" if dynamic_steps else None
         dynamic_steps.append({
             "step_id": f"step_{next_idx}",
             "index": next_idx,
@@ -1055,7 +1063,7 @@ def plan_goal_dag(
             "tool": "desktop_a11y_snapshot",
             "action": "desktop_a11y_snapshot",
             "args": {"interactive_only": True, "max_elements": 80, "goal": clean_goal},
-            "depends_on": [prev_id] if prev_id else [],
+            "depends_on": [],
             "tier": TOOL_TIERS["desktop_a11y_snapshot"].value if "desktop_a11y_snapshot" in TOOL_TIERS else 1,
             "requires_approval": False,
             "guard": {"require_online": (device_id or "local") != "local"},
@@ -1097,4 +1105,3 @@ def plan_goal_dag(
         ],
         "steps": dynamic_steps,
     }
-

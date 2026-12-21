@@ -123,7 +123,7 @@ paths:
             type: integer
             minimum: 1
             maximum: 200
-            default: 40
+            default: 25
       responses:
         "200":
           description: UI element tree / list
@@ -136,27 +136,30 @@ paths:
   /api/v1/devices/{device_id}/files:
     get:
       operationId: listDeviceFiles
-      summary: List files on device
-      description: Browse a path on the device within policy allowlists.
+      summary: List available device file transfers
+      description: List files reported through the device transfer channel.
       security:
         - oauth2Auth: [read]
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DeviceId"
-        - name: path
-          in: query
-          required: true
-          schema:
-            type: string
-            example: "C:\\Users"
       responses:
         "200":
-          description: Directory listing
+          description: Device file-transfer listing
           content:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
+                properties:
+                  device_id:
+                    type: string
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  count:
+                    type: integer
 
   /api/devices/{device_id}/desktop/frame:
     get:
@@ -176,7 +179,7 @@ paths:
             type: number
             minimum: 0.2
             maximum: 1
-            default: 0.5
+            default: 0.75
         - name: quality
           in: query
           schema:
@@ -531,10 +534,11 @@ components:
 
     CreateTask:
       type: object
-      required: [device_id, tool]
+      required: [tool]
       properties:
         device_id:
           type: string
+          default: local
           description: Target device id
         tool:
           type: string
@@ -546,11 +550,12 @@ components:
         args:
           type: object
           additionalProperties: true
+          default: {}
           description: Tool-specific arguments (e.g. command for run_shell, path for read_file)
         human_initiated:
           type: boolean
-          default: true
-          description: Set true for interactive ChatGPT operator requests
+          default: false
+          description: Set true only when the task was initiated by a human operator
         tenant:
           type: string
 
@@ -615,12 +620,12 @@ components:
 
     DesktopInput:
       type: object
-      required: [action]
       properties:
         action:
           type: string
-          description: |
-            click | double_click | right_click | middle_click | move | type | key | scroll
+          enum: [click, double_click, triple_click, right_click, middle_click, move, scroll, type, press, hotkey]
+          default: click
+          description: Input action; press and hotkey send the key combination in `key`.
           example: click
         x:
           type: number
@@ -635,6 +640,7 @@ components:
           type: string
         key:
           type: string
+          description: Key or key combination for press and hotkey actions
         button:
           type: string
           enum: [left, right, middle]

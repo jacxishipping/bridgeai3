@@ -20,6 +20,7 @@ import {
   Terminal,
   Sun,
   Moon,
+  X,
 } from "lucide-react";
 import {
   ApiClient,
@@ -111,6 +112,7 @@ export default function App() {
 
   const [section, setSection] = useState<NavSection>("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIdx, setPaletteIdx] = useState(0);
@@ -166,6 +168,51 @@ export default function App() {
       /* storage blocked */
     }
   }, [density]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const nav = document.querySelector<HTMLElement>(".sidebar.mobile-open");
+    const focusables = () =>
+      nav
+        ? Array.from(
+            nav.querySelectorAll<HTMLElement>(
+              'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          )
+        : [];
+    (focusables()[0] ?? nav)?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileNavOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === nav)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const onResize = () => {
+      if (window.innerWidth > 860) {
+        setMobileNavOpen(false);
+        document.querySelector<HTMLButtonElement>(".sidebar .nav-item")?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      if (window.innerWidth <= 860) mobileMenuButtonRef.current?.focus();
+    };
+  }, [mobileNavOpen]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -393,7 +440,13 @@ export default function App() {
         onClick={() => setMobileNavOpen(false)}
       />
 
-      <aside className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
+      <aside
+        id="primary-navigation"
+        className={`sidebar ${mobileNavOpen ? "mobile-open" : ""}`}
+        aria-label="Primary navigation"
+        role={mobileNavOpen ? "dialog" : undefined}
+        aria-modal={mobileNavOpen ? true : undefined}
+      >
         <div className="sidebar-brand">
           <div className="sidebar-mark" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -408,6 +461,15 @@ export default function App() {
             <div className="sidebar-name">AI Bridge</div>
             <div className="sidebar-meta mono">Control Plane v0.3.0</div>
           </div>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="sidebar-mobile-close"
+            aria-label="Close navigation"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <X size={16} aria-hidden="true" />
+          </Button>
         </div>
 
         <div className="nav-stack">
@@ -482,16 +544,18 @@ export default function App() {
 
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
         <header className="topbar">
-          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
-            <Button
-              size="icon"
-              className="mobile-menu-btn"
+          <div className="topbar-primary" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+            <button
+              type="button"
+              className="btn btn-icon mobile-menu-btn"
+              ref={mobileMenuButtonRef}
               aria-label="Open menu"
+              aria-controls="primary-navigation"
               aria-expanded={mobileNavOpen}
               onClick={() => setMobileNavOpen(true)}
             >
               <Menu size={16} aria-hidden="true" />
-            </Button>
+            </button>
 
             <nav
               aria-label="Breadcrumb"
@@ -513,6 +577,7 @@ export default function App() {
               <span className="breadcrumb-prefix">{activeNav.group}</span>
               <span className="breadcrumb-prefix" aria-hidden="true">/</span>
               <span
+                className="breadcrumb-current"
                 aria-current="page"
                 style={{
                   fontWeight: 500,
@@ -526,7 +591,7 @@ export default function App() {
             </nav>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+          <div className="topbar-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <label
               style={{
                 display: "inline-flex",

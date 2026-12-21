@@ -5,7 +5,7 @@
 - `src/ai_bridge/` contains the Python package: MCP server, policy enforcement, tools, and the FastAPI control plane (`control/`).
 - `agents/linux`, `agents/windows`, and `agents/macos` provide platform polling agents. Keep host-specific behavior isolated here.
 - `apps/dashboard/` is the React/Vite management UI; `apps/windows-client/` is the .NET WPF client. Native C++ Windows code is in `windows-agent/`.
-- `tests/` holds Python unit, integration, security, and end-to-end tests. Database migrations live in `migrations/`; deployment assets and operational scripts are under `deployment/` and `scripts/`.
+- `tests/` holds Python unit, integration, security, and end-to-end suites. Numbered app migrations live in `control_plane_migrations/`; root `migrations/` is the generated timestamped PostgreSQL export for Amplify. Deployment assets and operational scripts are under `deployment/` and `scripts/`.
 - Put client setup examples in `integrations/` and longer operational material in `docs/`.
 - Production posture lives in `analysis/PRODUCTION_READINESS.md` (not historical `analysis/21_*` / removed FINAL snapshot). Platform claims: `docs/support-matrix.md`.
 

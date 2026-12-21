@@ -391,6 +391,32 @@ def test_live_activity_multi_device(tmp_path):
     assert roles.count("developer") >= 2
 
 
+def test_live_activity_is_scoped_to_requested_tenant(tmp_path):
+    admin = "adm-p8tenant-live"
+    app = create_app(admin_token=admin, db_path=tmp_path / "live-tenant.db")
+    client = TestClient(app)
+    now = time.time()
+    for task_id, tenant in (("tenant-a-live", "tenant-a"), ("tenant-b-live", "tenant-b")):
+        app.state.conn.execute(
+            "INSERT INTO tasks (id, device_id, tenant, tool, args_json, tier, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'list_devices', '{}', 1, 'running', ?, ?)",
+            (task_id, f"device-{tenant}", tenant, now, now),
+        )
+    app.state.conn.execute(
+        "INSERT INTO custom_agents (id, name, instruction, tenant, status, enabled, next_run_at, created_at, updated_at) "
+        "VALUES ('agent-role-tenant-b', 'Tenant B role', '', 'tenant-b', 'running', 1, ?, ?, ?)",
+        (now, now, now),
+    )
+    app.state.conn.commit()
+
+    live = client.get(
+        "/api/activity/live?tenant=tenant-a", headers={"X-Admin-Token": admin}
+    ).json()
+    assert [item["id"] for item in live["items"]] == ["tenant-a-live"]
+    assert all(agent["id"] != "agent-role-tenant-b" for agent in live["running_agents"])
+    assert all(agent["id"] != "agent-role-tenant-b" for agent in live["role_agents"])
+
+
 def test_metrics_phase8_depth(tmp_path, monkeypatch):
     monkeypatch.delenv("AI_BRIDGE_PROFILE", raising=False)
     monkeypatch.delenv("RENDER", raising=False)

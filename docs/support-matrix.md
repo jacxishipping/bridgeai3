@@ -10,7 +10,7 @@ This document is the single canonical source of truth for what is **supported**,
 | Component | Status | Automated CI Verification | Notes |
 |---|---|---|---|
 | Python Control Plane (`src/ai_bridge/control/`) | **Supported** (Python 3.11+) | `test` (Linux), `windows-python-e2e` (Windows) | FastAPI modular monolith; fail-closed auth & policy engine. |
-| SQLite (WAL mode) | **Supported** (single-host / single-worker) | `test`, `windows-python-e2e` | Default embedded storage; schema parity verified across migrations `001`–`017`. |
+| SQLite (WAL mode) | **Supported** (single-host / single-worker) | `test`, `windows-python-e2e` | Default embedded storage; schema parity verified across migrations `001`–`018`. |
 | PostgreSQL 16+ (`psycopg` + `psycopg_pool`) | **Supported** (production / multi-worker) | `postgres-boot` (schema parity, upgrade/downgrade, backup/restore, PITR drill) | Required with Redis when `AI_BRIDGE_MULTI_HOST=1` or production `AI_BRIDGE_WORKERS > 1`. |
 | Redis (rate limits, WS fan-out, pub/sub) | **Supported** (multi-worker / multi-host) | Unit/integration fakes + `deployment-config` | Fail-fast enforcement at boot when multi-host or production multi-worker is enabled. |
 | React Management Dashboard (`apps/dashboard/`) | **Supported** (Chromium, Firefox, Edge, Safari) | `dashboard` (`typecheck` + `build`), `release-1-staging-and-webrtc-gate` | Supports LTR (`en`) and RTL (`ar`), light/dark themes, keyboard navigation. |

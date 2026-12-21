@@ -14,6 +14,7 @@ analysis/wave3a-progress.md.
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -26,7 +27,7 @@ from ai_bridge.control import db as dbmod
 from ai_bridge.control import migrations, oidc
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS_DIR = REPO_ROOT / "migrations"
+MIGRATIONS_DIR = REPO_ROOT / "control_plane_migrations"
 
 
 @pytest.fixture
@@ -215,7 +216,7 @@ def test_approvals_fk_is_deferred_for_create_task_order(conn):
     assert conn.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 1
 
 
-def test_015_down_migration_preserves_rows_and_reapplies(conn):
+def test_015_down_migration_preserves_rows_and_reapplies(conn, tmp_path):
     conn.execute(
         "INSERT INTO tasks (id, device_id, tenant, tool, args_json, tier, status,"
         " created_at, updated_at) VALUES ('t1','d1','default','get_system_info','{}',1,'queued',1,1)"
@@ -239,16 +240,24 @@ def test_015_down_migration_preserves_rows_and_reapplies(conn):
         ).fetchone()[0]
         == 0
     )
+    # Limit this test database's migration history to 014–015 so the runner's
+    # out-of-order guard for later versions does not mask per-file atomicity.
+    migration_subset = tmp_path / "migration_subset"
+    migration_subset.mkdir()
+    for filename in ("014_stream_tickets.sql", "015_foreign_keys.sql"):
+        shutil.copyfile(MIGRATIONS_DIR / filename, migration_subset / filename)
+    conn.execute("DELETE FROM schema_migrations WHERE version IN ('016', '017', '018')")
+    conn.commit()
     # 015 correctly refuses to re-apply over data violating its CHECKs.
     # Per-file atomicity: the 014 file applies (and commits) before 015
     # fails and rolls back, so only 015 is left unapplied.
     with pytest.raises(Exception):
-        migrations.run_migrations(conn, dialect="sqlite")
+        migrations.run_migrations(conn, dialect="sqlite", migrations_dir=migration_subset)
     versions = _applied_versions(conn)
     assert "014" in versions and "015" not in versions
     conn.execute("DELETE FROM tasks WHERE id='tx'")
     conn.commit()
-    applied = migrations.run_migrations(conn, dialect="sqlite")
+    applied = migrations.run_migrations(conn, dialect="sqlite", migrations_dir=migration_subset)
     assert applied == ["015"]
     assert conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 1
 
@@ -289,8 +298,8 @@ def test_minimal_pre013_db_applies_013_014_015_016(tmp_path):
     )
     raw.commit()
     applied = migrations.run_migrations(raw)
-    # 016 (Wave 6A, Gate 16) and 017 (Release 2) also apply cleanly on minimal DBs.
-    assert applied == ["013", "014", "015", "016", "017"]
+    # All current additive migrations, including workflow runtime options, apply on minimal DBs.
+    assert applied == ["013", "014", "015", "016", "017", "018"]
     assert raw.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 1
     raw.close()
 
@@ -351,7 +360,7 @@ def test_list_projection_excludes_result(conn):
     assert dbmod.get_task_result(conn, "missing") is None
 
 
-def test_retention_jobs(conn):
+def test_retention_jobs(conn, monkeypatch):
     now = dbmod.now()
     conn.execute(
         "INSERT INTO task_submissions (actor, request_key, request_hash, task_id, created_at)"
@@ -367,16 +376,26 @@ def test_retention_jobs(conn):
     assert dbmod.prune_task_submissions(conn, ttl_s=86400) == 1
     assert conn.execute("SELECT COUNT(*) FROM task_submissions").fetchone()[0] == 1
     # Audit pruning is WORM-gated: refused without a successful export.
-    conn.execute(
-        "INSERT INTO audit (ts, tenant, actor, device_id, tool, args_json, decision, result)"
-        " VALUES (?,?,?,?,?,?,?,?)",
-        (now - 100000, "default", "alice", "d1", "x", "{}", "allow", "ok"),
+    audit_time = [1000.0]
+    monkeypatch.setattr(dbmod, "now", lambda: audit_time[0])
+    dbmod.audit(
+        conn,
+        tenant="default",
+        actor="alice",
+        device_id="d1",
+        tool="x",
+        args={},
+        decision="allow",
+        result="ok",
     )
-    conn.commit()
+    audit_time[0] = 10000.0
     with pytest.raises(ValueError):
         dbmod.retention_prune_audit(conn, older_than_s=1000, worm_export_ok=False)
     assert conn.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 1
-    assert dbmod.retention_prune_audit(conn, older_than_s=1000, worm_export_ok=True) == 1
+    with pytest.raises(ValueError, match="checkpoint-aware"):
+        dbmod.retention_prune_audit(conn, older_than_s=1000, worm_export_ok=True)
+    assert conn.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 1
+    assert dbmod.verify_audit_chain(conn)["ok"] is True
     # Device cascade: tasks have no FK (virtual 'local' device), so the
     # helper must clean them explicitly.
     _seed_plane(conn)

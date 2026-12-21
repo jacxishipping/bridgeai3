@@ -29,7 +29,7 @@ flowchart LR
         Gateway["OAuth 2.1 & OIDC Auth\n(PKCE S256 · RBAC · CSRF)"]
         API["FastAPI Modular API\n(Multi-Worker · Rate Limits)"]
         PolicyEngine["Fail-Closed Policy Engine\n(Tiers 1–4 · Diff · Simulator)"]
-        DB[("SQLite WAL / PostgreSQL 16+\n(Migrations 001–017)")]
+        DB[("SQLite WAL / PostgreSQL 16+\n(Migrations 001–018)")]
         Redis[("Redis\n(Pub/Sub · Shared Limits)")]
     end
 
@@ -67,7 +67,7 @@ flowchart LR
 - **Recursive Secret Redaction & Audit Chain**: Credentials, API keys, SSH keys, and bearer tokens are scrubbed before persistence; audit entries are hash-chained and verifiable via `GET /api/audit/verify`.
 
 ### Fleet Reliability, Scale & Observability
-- **Multi-Worker & PostgreSQL Ready**: Fail-fast Redis enforcement for multi-host or production multi-worker deployments, auto-reconnecting Redis pub/sub for agent/WebRTC fan-out, `psycopg_pool` connection pooling, slow-query logging, and automated schema parity across SQLite and PostgreSQL (`001`–`017`).
+- **Multi-Worker & PostgreSQL Ready**: Fail-fast Redis enforcement for multi-host or production multi-worker deployments, auto-reconnecting Redis pub/sub for agent/WebRTC fan-out, `psycopg_pool` connection pooling, slow-query logging, and automated schema parity across SQLite and PostgreSQL (`001`–`018`).
 - **Task Lifecycle & Dead-Letter Queue (DLQ)**: Per-tool idempotency classification, exponential-backoff retries, progress heartbeats, explicit execution leases, DLQ inspection/replay/purge, and configurable data retention sweeps.
 - **End-to-End Traceability**: `X-Correlation-ID` propagation across dashboard, MCP, control plane, offline agent spool, task events, approvals, and audit records (`GET /api/traces/{trace_id}`), plus secured `/metrics` (`AI_BRIDGE_METRICS_TOKEN`).
 - **Staged Agent Rollouts**: Progressive update rings (`canary` → `early` → `general`) with verify-only canary mode, approval gates, health-gate auto-pause, pause/resume, and fleet rollback (`rollback_fleet_agent`).
@@ -105,7 +105,7 @@ Requires **Python 3.11+** and **Node.js 20+**.
 
 ```bash
 git clone https://github.com/jacxishipping/bridgeai3.git
-cd ai-bridge
+cd bridgeai3
 python -m venv .venv
 
 # Linux / macOS:
@@ -209,7 +209,7 @@ ruff check .
 # Full Python unit, integration, security & E2E suite (980+ tests)
 pytest -q
 
-# Schema parity (SQLite SCHEMA vs migrations 001–017)
+# Schema parity (SQLite SCHEMA vs migrations 001–018)
 python scripts/check_schema_parity.py
 
 # Verify generated API & environment docs and CI policy simulation fixtures
@@ -246,7 +246,8 @@ ai-bridge/
 │   ├── windows-client.Tests/ # C# unit tests for Windows Client
 │   └── windows-installer/    # Native C# .NET 9 WPF GUI Setup & Uninstaller (AIBridgeSetup.exe)
 ├── windows-agent/            # Native C++ Windows WebRTC dataplane (Preview)
-├── migrations/               # Numbered SQLite/PostgreSQL up & down migrations (001–017)
+├── control_plane_migrations/ # Numbered SQLite/PostgreSQL app up & down migrations (001–018)
+├── migrations/               # Generated timestamped PostgreSQL-only Amplify migrations
 ├── deployment/               # AWS CloudFormation, systemd, Docker/nginx, OAuth gateway, monitoring alerts
 ├── scripts/                  # Doc generators, schema parity, SBOM, release evidence, Windows setup builder
 ├── integrations/             # MCP client configs (Claude, ChatGPT, Codex, Gemini)

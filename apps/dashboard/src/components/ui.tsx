@@ -760,8 +760,8 @@ export function ToastBanner({ message }: { message: string | null }) {
       className="surface modal-card"
       style={{
         position: "fixed",
-        right: 20,
-        bottom: 20,
+        right: "max(20px, env(safe-area-inset-right, 0px))",
+        bottom: "max(20px, env(safe-area-inset-bottom, 0px))",
         zIndex: 80,
         padding: "10px 14px",
         fontSize: 13,

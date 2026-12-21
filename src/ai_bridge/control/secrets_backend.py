@@ -99,7 +99,7 @@ def _vault_get(name: str, *, default: str | None) -> str | None:
         return _fail_closed_or_fallback(
             name, default, f"Vault secret fetch failed for {name}: {exc}"
         )
-    return os.environ.get(name) or default
+    return _fail_closed_or_fallback(name, default, f"Vault secret {name} was not found")
 
 
 def _aws_sm_get(name: str, *, default: str | None) -> str | None:
@@ -125,4 +125,4 @@ def _aws_sm_get(name: str, *, default: str | None) -> str | None:
         return _fail_closed_or_fallback(
             name, default, f"AWS Secrets Manager fetch failed for {name}: {exc}"
         )
-    return os.environ.get(name) or default
+    return _fail_closed_or_fallback(name, default, f"AWS Secrets Manager secret {name} was not found")

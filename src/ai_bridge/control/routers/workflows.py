@@ -35,6 +35,7 @@ from ..app import (
     WorkflowTemplateIn,
     send_webhook_notification,
 )
+from ..workflow_dag import WorkflowDAGError, normalize_workflow_steps
 from ._context import ControlContext
 
 
@@ -57,6 +58,12 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
     notify_tasks = ctx.notify_tasks
     require_role = ctx.require_role
     resolve_request_tenant = ctx.resolve_request_tenant
+
+    def _normalize_steps(raw_steps, *, status_code: int = 400):
+        try:
+            return normalize_workflow_steps(raw_steps)
+        except WorkflowDAGError as exc:
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
     @router.get("/api/workflows/templates")
     def get_workflow_templates(tenant: str | None = None, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
@@ -85,15 +92,16 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         tenant = resolve_request_tenant(body.tenant, x_admin_token, x_session_token)
         if not body.name.strip() or not body.steps:
             raise HTTPException(status_code=400, detail="Template name and at least one step are required.")
+        steps = _normalize_steps(body.steps)
         tpl_id = "tpl-" + uuid.uuid4().hex[:10]
         now_ts = dbmod.now()
         conn.execute(
             "INSERT INTO workflow_templates (id, name, description, steps_json, tenant, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
-            (tpl_id, body.name.strip(), body.description.strip(), json.dumps(body.steps), tenant, actor, now_ts),
+            (tpl_id, body.name.strip(), body.description.strip(), json.dumps(steps), tenant, actor, now_ts),
         )
         conn.commit()
         audit(actor, "", "create_workflow_template", {"template_id": tpl_id, "name": body.name.strip()}, "allowed", tenant=tenant)
-        return {"id": tpl_id, "name": body.name.strip(), "description": body.description.strip(), "steps": body.steps, "custom": True}
+        return {"id": tpl_id, "name": body.name.strip(), "description": body.description.strip(), "steps": steps, "custom": True}
 
     @router.delete("/api/workflows/templates/{template_id}")
     def delete_workflow_template(template_id: str, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
@@ -116,9 +124,7 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         if row is None:
             raise HTTPException(status_code=404, detail="Workflow not found.")
         _require_row_tenant(row, x_admin_token, x_session_token)
-        steps = json.loads(row["steps_json"] or "[]")
-        if not steps:
-            raise HTTPException(status_code=400, detail="Workflow has no steps to schedule.")
+        steps = _normalize_steps(json.loads(row["steps_json"] or "[]"), status_code=409)
         interval = max(60, int(body.interval_seconds or 3600))
         sched_id = uuid.uuid4().hex[:12]
         now_ts = dbmod.now()
@@ -128,8 +134,8 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
             "source_workflow_id": workflow_id,
             "name": row["name"],
             "steps": steps,
-            "stop_on_failure": True,
-            "max_retries": 1,
+            "stop_on_failure": bool(row["stop_on_failure"]),
+            "max_retries": int(row["max_retries"]),
         }
         conn.execute(
             "INSERT INTO schedules (id, name, tenant, device_id, interval_seconds, tool, args_json, next_run_at, enabled, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)",
@@ -183,15 +189,134 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
-        row = conn.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Workflow not found.")
-        _require_row_tenant(row, x_admin_token, x_session_token)
-        now_ts = dbmod.now()
-        conn.execute("UPDATE workflows SET status='cancelled', updated_at=?, completed_at=? WHERE id=? AND status IN ('pending', 'running', 'waiting_approval')", (now_ts, now_ts, workflow_id))
-        conn.commit()
+        changed = False
+        final_status = ""
+        with conn.transaction():
+            row = conn.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Workflow not found.")
+            _require_row_tenant(row, x_admin_token, x_session_token)
+            now_ts = dbmod.now()
+            cur = conn.execute(
+                "UPDATE workflows SET status='cancelled', updated_at=?, completed_at=? "
+                "WHERE id=? AND status IN ('pending', 'running', 'waiting_approval', 'paused')",
+                (now_ts, now_ts, workflow_id),
+            )
+            if cur.rowcount == 1:
+                changed = True
+                final_status = "cancelled"
+            else:
+                current = conn.execute("SELECT status FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+                if current is None:
+                    raise HTTPException(status_code=404, detail="Workflow not found.")
+                if current["status"] not in {"cancelled", "completed", "failed"}:
+                    raise HTTPException(status_code=409, detail="Workflow changed while cancellation was requested.")
+                final_status = current["status"]
+        if not changed:
+            return {"workflow_id": workflow_id, "status": final_status}
         audit(actor, row["device_id"] or "", "cancel_workflow", {"workflow_id": workflow_id}, "allowed", tenant=row["tenant"])
-        return {"workflow_id": workflow_id, "status": "cancelled"}
+        return {"workflow_id": workflow_id, "status": final_status}
+
+    @router.post("/api/workflows/{workflow_id}/pause")
+    def pause_workflow(
+        workflow_id: str,
+        x_admin_token: str | None = Header(default=None),
+        x_session_token: str | None = Header(default=None),
+    ):
+        actor = require_role("operator", x_admin_token, x_session_token)
+        with conn.transaction():
+            row = conn.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Workflow not found.")
+            _require_row_tenant(row, x_admin_token, x_session_token)
+            if row["status"] == "paused":
+                return {"workflow_id": workflow_id, "status": "paused"}
+            if row["status"] != "running":
+                detail = (
+                    "Workflow is waiting for step approval; approve, deny, or cancel it before pausing."
+                    if row["status"] == "waiting_approval"
+                    else f"Workflow cannot be paused while it is '{row['status']}'."
+                )
+                raise HTTPException(status_code=409, detail=detail)
+            now_ts = dbmod.now()
+            changed = conn.execute(
+                "UPDATE workflows SET status='paused', updated_at=? WHERE id=? AND status='running'",
+                (now_ts, workflow_id),
+            )
+            if changed.rowcount != 1:
+                raise HTTPException(status_code=409, detail="Workflow state changed before it could be paused.")
+        audit(actor, row["device_id"] or "local", "pause_workflow", {"workflow_id": workflow_id}, "allowed", tenant=row["tenant"])
+        return {"workflow_id": workflow_id, "status": "paused"}
+
+    @router.post("/api/workflows/{workflow_id}/resume")
+    def resume_workflow(
+        workflow_id: str,
+        x_admin_token: str | None = Header(default=None),
+        x_session_token: str | None = Header(default=None),
+    ):
+        actor = require_role("operator", x_admin_token, x_session_token)
+        if plane_state.is_emergency_stop(conn, app.state):
+            raise HTTPException(status_code=403, detail="Emergency stop is active; workflows rejected.")
+        with conn.transaction():
+            row = conn.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Workflow not found.")
+            _require_row_tenant(row, x_admin_token, x_session_token)
+            if row["status"] != "paused":
+                raise HTTPException(status_code=409, detail="Only a paused workflow can be resumed.")
+            try:
+                steps = _normalize_steps(json.loads(row["steps_json"] or "[]"), status_code=409)
+                results = json.loads(row["results_json"] or "[]")
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=409, detail="Stored workflow data is invalid.") from exc
+            if not isinstance(results, list):
+                raise HTTPException(status_code=409, detail="Stored workflow results are invalid.")
+
+            approval_id = None
+            workflow_approved = False
+            binding_prefix = task_service_mod._WORKFLOW_APPROVAL_BINDING_PREFIX
+            binding_value = json.dumps(
+                {"workflow_id": workflow_id, "tenant": row["tenant"]},
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            bindings = conn.execute(
+                "SELECT key FROM settings WHERE key LIKE ? AND value=?",
+                (binding_prefix + "%", binding_value),
+            ).fetchall()
+            for binding in bindings:
+                key = str(binding["key"])
+                if not key.startswith(binding_prefix):
+                    continue
+                candidate_id = key[len(binding_prefix):]
+                if task_service_mod.verify_workflow_approval(
+                    conn,
+                    candidate_id,
+                    workflow_id=workflow_id,
+                    tenant=row["tenant"],
+                ):
+                    approval_id = candidate_id
+                    workflow_approved = True
+                    break
+
+            now_ts = dbmod.now()
+            changed = conn.execute(
+                "UPDATE workflows SET status='running', error='', completed_at=NULL, updated_at=? "
+                "WHERE id=? AND status='paused'",
+                (now_ts, workflow_id),
+            )
+            if changed.rowcount != 1:
+                raise HTTPException(status_code=409, detail="Workflow state changed before it could be resumed.")
+
+        stop_on_failure = bool(row["stop_on_failure"])
+        max_retries = int(row["max_retries"])
+        audit(actor, row["device_id"] or "local", "resume_workflow", {"workflow_id": workflow_id}, "allowed", tenant=row["tenant"])
+        threading.Thread(
+            target=_run_workflow_worker,
+            args=(workflow_id, row["device_id"], row["tenant"], steps, stop_on_failure, max_retries, actor, False, results, 0, workflow_approved, approval_id),
+            daemon=True,
+        ).start()
+        return {"workflow_id": workflow_id, "status": "running", "total_steps": len(steps)}
 
     @router.delete("/api/workflows/{workflow_id}")
     def delete_workflow(
@@ -204,7 +329,7 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         if row is None:
             raise HTTPException(status_code=404, detail="Workflow not found.")
         _require_row_tenant(row, x_admin_token, x_session_token)
-        if row["status"] in ("pending", "running", "waiting_approval"):
+        if row["status"] in ("pending", "running", "waiting_approval", "paused"):
             raise HTTPException(status_code=409, detail="Cancel the active workflow before deleting it.")
         conn.execute("DELETE FROM workflows WHERE id=?", (workflow_id,))
         conn.commit()
@@ -225,9 +350,11 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         if row is None:
             raise HTTPException(status_code=404, detail="Workflow not found.")
         _require_row_tenant(row, x_admin_token, x_session_token)
-        if row["status"] in ("pending", "running", "waiting_approval"):
+        if row["status"] in ("pending", "running", "waiting_approval", "paused"):
             raise HTTPException(status_code=409, detail="Workflow is already active.")
-        steps = json.loads(row["steps_json"] or "[]")
+        steps = _normalize_steps(json.loads(row["steps_json"] or "[]"), status_code=409)
+        stop_on_failure = bool(row["stop_on_failure"])
+        max_retries = int(row["max_retries"])
         prev_results = json.loads(row["results_json"] or "[]")
         from_failed = body.from_failed_step if body is not None else True
         start_index = 0
@@ -239,14 +366,15 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
                 initial_results = prev_results[:failed_idx]
         now_ts = dbmod.now()
         conn.execute(
-            "UPDATE workflows SET status='running', error='', current_step=?, results_json=?, completed_at=NULL, updated_at=? WHERE id=?",
-            (start_index, json.dumps(initial_results), now_ts, workflow_id),
+            "UPDATE workflows SET status='running', error='', current_step=?, steps_json=?, results_json=?, "
+            "stop_on_failure=?, max_retries=?, completed_at=NULL, updated_at=? WHERE id=?",
+            (start_index, json.dumps(steps), json.dumps(initial_results), stop_on_failure, max_retries, now_ts, workflow_id),
         )
         conn.commit()
         audit(actor, row["device_id"] or "local", "retry_workflow", {"workflow_id": workflow_id, "start_index": start_index}, "allowed", tenant=row["tenant"])
         threading.Thread(
             target=_run_workflow_worker,
-            args=(workflow_id, row["device_id"], row["tenant"], steps, True, 1, actor, False, initial_results, start_index, False, None),
+            args=(workflow_id, row["device_id"], row["tenant"], steps, stop_on_failure, max_retries, actor, False, initial_results, start_index, False, None),
             daemon=True,
         ).start()
         return {"workflow_id": workflow_id, "status": "running", "start_step": start_index + 1, "total_steps": len(steps)}
@@ -261,29 +389,38 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         if plane_state.is_emergency_stop(conn, app.state):
             raise HTTPException(status_code=403, detail="Emergency stop is active; workflows rejected.")
         tenant = resolve_request_tenant(body.tenant, x_admin_token, x_session_token)
-        workflow_approved = False
-        if body.workflow_approval_id:
-            workflow_approved = task_service_mod.verify_workflow_approval(conn, body.workflow_approval_id)
-            if not workflow_approved:
-                raise HTTPException(status_code=400, detail="workflow_approval_id is not a valid approved admin workflow approval.")
         if not body.steps:
             raise HTTPException(status_code=400, detail="Workflow must contain at least one step.")
+        steps = _normalize_steps(body.steps)
 
         wf_id = uuid.uuid4().hex[:12]
         now_ts = dbmod.now()
-        conn.execute(
-            "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, results_json, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?)",
-            (wf_id, body.name, tenant, body.device_id, json.dumps(body.steps), len(body.steps), now_ts, now_ts),
-        )
-        conn.commit()
+        # Binding the approval and creating the workflow are one transaction:
+        # an invalid/failed submission must not consume the approval.
+        with conn.transaction():
+            workflow_approved = False
+            if body.workflow_approval_id:
+                workflow_approved = task_service_mod.verify_workflow_approval(
+                    conn,
+                    body.workflow_approval_id,
+                    workflow_id=wf_id,
+                    tenant=tenant,
+                )
+                if not workflow_approved:
+                    raise HTTPException(status_code=400, detail="workflow_approval_id is not a valid approved admin workflow approval.")
+            conn.execute(
+                "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, "
+                "results_json, stop_on_failure, max_retries, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?, ?, ?)",
+                (wf_id, body.name, tenant, body.device_id, json.dumps(steps), len(steps), body.stop_on_failure, body.max_retries, now_ts, now_ts),
+            )
         audit(
-            actor, body.device_id or "local", "create_workflow", {"workflow_id": wf_id, "name": body.name, "steps": len(body.steps), "workflow_approved": workflow_approved}, "allowed", tenant=tenant
+            actor, body.device_id or "local", "create_workflow", {"workflow_id": wf_id, "name": body.name, "steps": len(steps), "workflow_approved": workflow_approved}, "allowed", tenant=tenant
         )
 
         threading.Thread(
             target=_run_workflow_worker,
-            args=(wf_id, body.device_id, tenant, body.steps, body.stop_on_failure, body.max_retries, actor, body.require_step_approval, None, 0, workflow_approved, body.workflow_approval_id),
+            args=(wf_id, body.device_id, tenant, steps, body.stop_on_failure, body.max_retries, actor, body.require_step_approval, None, 0, workflow_approved, body.workflow_approval_id),
             daemon=True,
         ).start()
 
@@ -291,7 +428,7 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
             "workflow_id": wf_id,
             "name": body.name,
             "status": "running",
-            "total_steps": len(body.steps),
+            "total_steps": len(steps),
             "device_id": body.device_id,
         }
 
@@ -424,24 +561,30 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
     @router.get("/api/supervisor/handoffs/{handoff_id}")
     def supervisor_handoff_status_api(
         handoff_id: str,
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
+        tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
         try:
-            return supervisormod.handoff_status(conn, handoff_id)
+            return supervisormod.handoff_status(conn, handoff_id, tenant=tenant)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @router.post("/api/supervisor/recover")
     def supervisor_recover_api(
         body: SupervisorRecoverIn,
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         actor = require_role("operator", x_admin_token, x_session_token)
+        tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
         try:
-            res = supervisormod.recover_failed_role_tasks(conn, role=body.role, device_id=body.device_id)
+            res = supervisormod.recover_failed_role_tasks(
+                conn, role=body.role, device_id=body.device_id, tenant=tenant
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if res.get("count"):
@@ -452,6 +595,7 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
             "supervisor_recover_role_tasks",
             {"role": body.role, "count": res.get("count"), "requeued": res.get("requeued")},
             "allowed",
+            tenant=tenant,
         )
         return res
 
@@ -489,22 +633,40 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
     @router.get("/api/activity/live")
     def live_activity(
         limit: int = 50,
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
-        return live_activitymod.build_live_activity(conn, app.state, limit=limit)
+        effective_tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
+        include_global_status = bool(_auth_context_full(x_admin_token, x_session_token)[3])
+        return live_activitymod.build_live_activity(
+            conn,
+            app.state,
+            limit=limit,
+            tenant=effective_tenant,
+            include_global_status=include_global_status,
+        )
 
     @router.get("/api/activity/stream")
     async def live_activity_stream(
+        tenant: str | None = None,
         x_admin_token: str | None = Header(default=None),
         x_session_token: str | None = Header(default=None),
     ):
         require_role("viewer", x_admin_token, x_session_token)
+        effective_tenant = resolve_request_tenant(tenant, x_admin_token, x_session_token)
+        include_global_status = bool(_auth_context_full(x_admin_token, x_session_token)[3])
 
         async def gen():
             while True:
-                payload = live_activitymod.build_live_activity(conn, app.state, limit=40)
+                payload = live_activitymod.build_live_activity(
+                    conn,
+                    app.state,
+                    limit=40,
+                    tenant=effective_tenant,
+                    include_global_status=include_global_status,
+                )
                 yield f"data: {json.dumps(payload)}\n\n"
                 await asyncio.sleep(2.0)
 
@@ -867,18 +1029,21 @@ def create_workflows_router(ctx: ControlContext) -> APIRouter:
         conn.commit()
         args = json.loads(row["args_json"] or "{}")
         if row["tool"] == "__workflow__":
-            wf_steps = args.get("steps") or []
+            wf_steps = _normalize_steps(args.get("steps") or [], status_code=409)
             wf_id = uuid.uuid4().hex[:12]
             wf_name = str(args.get("name") or row["name"] or "Scheduled Workflow")
+            stop_on_failure = bool(args.get("stop_on_failure", True))
+            max_retries = int(args.get("max_retries", 1))
             conn.execute(
-                "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, results_json, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?)",
-                (wf_id, wf_name, row["tenant"], row["device_id"] or "local", json.dumps(wf_steps), len(wf_steps), now_ts, now_ts),
+                "INSERT INTO workflows (id, name, tenant, device_id, steps_json, status, current_step, total_steps, "
+                "results_json, stop_on_failure, max_retries, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, 'running', 0, ?, '[]', ?, ?, ?, ?)",
+                (wf_id, wf_name, row["tenant"], row["device_id"] or "local", json.dumps(wf_steps), len(wf_steps), stop_on_failure, max_retries, now_ts, now_ts),
             )
             conn.commit()
             threading.Thread(
                 target=_run_workflow_worker,
-                args=(wf_id, row["device_id"] or None, row["tenant"], wf_steps, bool(args.get("stop_on_failure", True)), int(args.get("max_retries", 1)), actor),
+                args=(wf_id, row["device_id"] or None, row["tenant"], wf_steps, stop_on_failure, max_retries, actor),
                 daemon=True,
             ).start()
             audit(actor, row["device_id"] or "", "run_schedule_now", {"schedule_id": schedule_id, "workflow_id": wf_id}, "executed", tenant=row["tenant"])

@@ -161,6 +161,7 @@ def test_512kb_result_and_long_poll_wakeup():
 
 
 def test_webhook_settings_and_approval_trigger(monkeypatch):
+    monkeypatch.setenv("AI_BRIDGE_SETTINGS_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
     c = _make_client()
     dev = c.post(
         "/api/devices/enroll",
@@ -176,7 +177,7 @@ def test_webhook_settings_and_approval_trigger(monkeypatch):
         headers={"X-Admin-Token": ADMIN},
     )
     assert r.status_code == 200 and r.json()["configured"] is True
-    assert c.get("/api/settings/webhook", headers={"X-Admin-Token": ADMIN}).json()["webhook_url"] == tg_url
+    assert c.get("/api/settings/webhook", headers={"X-Admin-Token": ADMIN}).json()["webhook_url"] == "********"
 
     import httpx
     captured = []
@@ -274,5 +275,4 @@ def test_edit_and_delete_records():
 
     # 5. Delete device
     assert c.delete(f"/api/devices/{did}", headers=hdr).status_code == 200
-
 

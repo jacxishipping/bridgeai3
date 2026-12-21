@@ -108,14 +108,21 @@ def test_tier3_task_claimed_only_after_approval(monkeypatch, tmp_path):
 
 # --- Enrollment policy defaults --------------------------------------------
 
-def test_linux_enroll_defaults_to_unrestricted(monkeypatch, tmp_path):
+def test_linux_enroll_requires_explicit_unrestricted_grant(monkeypatch, tmp_path):
     client, app = make_client(monkeypatch, tmp_path)
     dev_id, _ = enroll(client)
     row = app.state.conn.execute("SELECT policy_json FROM devices WHERE id=?", (dev_id,)).fetchone()
     pol = json.loads(row["policy_json"])
-    assert pol["unrestricted"] is True
-    assert pol["allow_tier3"] is True
-    assert pol["allow_shell"] is True
+    assert pol == {}
+
+    # The broad policy remains available only when an administrator opts in.
+    dev_explicit, _ = enroll(client, name="d-explicit", unrestricted=True)
+    row = app.state.conn.execute("SELECT policy_json FROM devices WHERE id=?", (dev_explicit,)).fetchone()
+    explicit_policy = json.loads(row["policy_json"])
+    assert explicit_policy["unrestricted"] is True
+    assert explicit_policy["unrestricted_granted_by"] == "admin-token"
+    assert explicit_policy["allow_tier3"] is True
+    assert explicit_policy["allow_shell"] is True
 
     # Explicit opt-out and non-Linux devices keep the fail-closed default.
     dev_opt_out, _ = enroll(client, name="d2", unrestricted=False)

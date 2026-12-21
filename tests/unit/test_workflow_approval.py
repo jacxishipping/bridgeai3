@@ -77,6 +77,29 @@ def task_count(app):
     return row[0]
 
 
+def test_cancel_workflow_handles_changed_and_already_final_states(monkeypatch, tmp_path):
+    client, app = make_client(monkeypatch, tmp_path)
+    conn = app.state.conn
+    now = time.time()
+    for workflow_id, status in (("wf-cancel", "paused"), ("wf-done", "completed")):
+        conn.execute(
+            "INSERT INTO workflows (id, name, tenant, status, created_at, updated_at) "
+            "VALUES (?, ?, 'default', ?, ?, ?)",
+            (workflow_id, workflow_id, status, now, now),
+        )
+    conn.commit()
+
+    cancelled = client.post("/api/workflows/wf-cancel/cancel", headers=admin_headers())
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    repeated = client.post("/api/workflows/wf-cancel/cancel", headers=admin_headers())
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["status"] == "cancelled"
+    completed = client.post("/api/workflows/wf-done/cancel", headers=admin_headers())
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["status"] == "completed"
+
+
 def test_workflow_tier3_step_without_approval_does_not_execute(monkeypatch, tmp_path):
     client, app = make_client(monkeypatch, tmp_path)
     before = task_count(app)

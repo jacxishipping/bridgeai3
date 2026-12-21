@@ -427,7 +427,7 @@ def _render_pg(sql: str, segments: list[tuple[str, int, int]]) -> str:
 
 #: SQLite upsert heads allowlisted for PostgreSQL translation, keyed by
 #: (or_kind, table) -> ON CONFLICT clause appended. Only ``settings``
-#: occurs in-tree (migrations/011_orchestration_plane_state.sql); any
+#: occurs in-tree (control_plane_migrations/011_orchestration_plane_state.sql); any
 #: other table is refused with ValueError instead of being rewritten.
 _PG_UPSERT_ALLOWLIST = {
     ("ignore", "settings"): "ON CONFLICT DO NOTHING",
@@ -762,6 +762,69 @@ class PostgresConnection:
                 self._conn.rollback()
                 raise
 
+    @contextlib.contextmanager
+    def device_advisory_lock(self, device_id: str):
+        """Serialize a device's workflow steps across PostgreSQL workers.
+
+        A session-level advisory lock is held on a dedicated pooled connection,
+        separate from workflow DB operations that may commit their own work.
+        Closing a broken connection releases any lock still held by PostgreSQL.
+        """
+        lock_name = f"ai_bridge:workflow_device:{str(device_id or 'local').strip() or 'local'}"
+        lock_key = int.from_bytes(hashlib.sha256(lock_name.encode("utf-8")).digest()[:8], "big", signed=True)
+
+        if self._pool is not None:
+            with self._pool.connection() as pg_conn:
+                cursor = pg_conn.cursor()
+                try:
+                    cursor.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+                    pg_conn.commit()
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        pg_conn.close()
+                    raise
+                try:
+                    yield
+                finally:
+                    try:
+                        cursor.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+                        unlocked = cursor.fetchone()
+                        pg_conn.commit()
+                        if not unlocked or not unlocked[0]:
+                            raise RuntimeError("PostgreSQL device advisory lock was not held during release.")
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            pg_conn.close()
+                        raise
+            return
+
+        with self._lock:
+            self._ensure_conn()
+            pg_conn = self._conn
+            cursor = pg_conn.cursor()
+            try:
+                cursor.execute("SELECT pg_advisory_lock(%s)", (lock_key,))
+                pg_conn.commit()
+            except Exception:
+                with contextlib.suppress(Exception):
+                    pg_conn.close()
+                self._conn = None
+                raise
+            try:
+                yield
+            finally:
+                try:
+                    cursor.execute("SELECT pg_advisory_unlock(%s)", (lock_key,))
+                    unlocked = cursor.fetchone()
+                    pg_conn.commit()
+                    if not unlocked or not unlocked[0]:
+                        raise RuntimeError("PostgreSQL device advisory lock was not held during release.")
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        pg_conn.close()
+                    self._conn = None
+                    raise
+
     def _ensure_conn(self) -> None:
         if self._conn is None or getattr(self._conn, "closed", False) or getattr(self._conn, "broken", False):
             import psycopg
@@ -936,14 +999,28 @@ def _ensure_audit_hash_columns(conn: Any) -> None:
                         conn.rollback()
 
 
-def _audit_payload(prev_hash: str, ts: float, actor: Any, device_id: Any,
-                   tool: Any, args_json: str, decision: Any) -> str:
-    """Hash payload for the current (DB-05) audit scheme.
+def _audit_payload(prev_hash: str, ts: float, tenant: Any, actor: Any,
+                   device_id: Any, tool: Any, args_json: str, decision: Any,
+                   result: Any, trace_id: Any) -> str:
+    """Hash all current audit content and security-relevant metadata.
 
+    The version tag and JSON array provide unambiguous field boundaries.
     Deliberately computed WITHOUT the row id so the complete row — including
     ``entry_hash`` — can be inserted in a single statement inside one
     transaction, with no post-insert UPDATE.
     """
+    return "audit-v2|" + json.dumps(
+        [prev_hash, ts, tenant, actor, device_id, tool, args_json, decision, result, trace_id],
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def _audit_payload_legacy_current(prev_hash: str, ts: float, actor: Any,
+                                  device_id: Any, tool: Any, args_json: str,
+                                  decision: Any) -> str:
+    """Hash payload for the prior DB-05 scheme (no row id or metadata)."""
     return f"{prev_hash}|{ts}|{actor}|{device_id}|{tool}|{args_json}|{decision}"
 
 
@@ -976,18 +1053,19 @@ def _row_get(row: Any, name: str, index: int) -> Any:
 def verify_audit_chain(conn: Any) -> dict[str, Any]:
     """Verify the audit hash chain in ``id`` order, recomputing every hash.
 
-    Rows written by the pre-DB-05 scheme (payload included the row id) are
-    recognised as ``legacy`` and counted, not reported as broken. A row whose
-    ``prev_hash`` does not match the previous row's ``entry_hash``, whose
-    ``entry_hash`` is missing, or whose hash matches neither scheme is the
-    first break: verification stops there.
+    Rows written by either historical scheme are recognised as ``legacy``
+    and counted, not reported as broken. A row whose ``prev_hash`` does not
+    match the previous row's ``entry_hash``, whose ``entry_hash`` is missing,
+    or whose hash matches none of the supported schemes is the first break:
+    verification stops there.
 
     Returns ``{"ok": bool, "checked": int, "broken_at": int | None,
     "legacy_rows": int}`` where ``checked`` is the number of rows examined
     (up to and including the broken row, or all rows when intact).
     """
     rows = conn.execute(
-        "SELECT id, ts, actor, device_id, tool, args_json, decision, prev_hash, entry_hash "
+        "SELECT id, ts, tenant, actor, device_id, tool, args_json, decision, result, "
+        "trace_id, prev_hash, entry_hash "
         "FROM audit ORDER BY id ASC"
     ).fetchall()
     expected_prev = "0" * 64
@@ -997,27 +1075,44 @@ def verify_audit_chain(conn: Any) -> dict[str, Any]:
     for row in rows:
         row_id = _row_get(row, "id", 0)
         checked += 1
-        prev_hash = _row_get(row, "prev_hash", 7)
-        entry_hash = _row_get(row, "entry_hash", 8)
+        tenant = _row_get(row, "tenant", 2)
+        prev_hash = _row_get(row, "prev_hash", 10)
+        entry_hash = _row_get(row, "entry_hash", 11)
         ts = _row_get(row, "ts", 1)
-        actor = _row_get(row, "actor", 2)
-        device_id = _row_get(row, "device_id", 3)
-        tool = _row_get(row, "tool", 4)
-        args_json = _row_get(row, "args_json", 5)
-        decision = _row_get(row, "decision", 6)
+        actor = _row_get(row, "actor", 3)
+        device_id = _row_get(row, "device_id", 4)
+        tool = _row_get(row, "tool", 5)
+        args_json = _row_get(row, "args_json", 6)
+        decision = _row_get(row, "decision", 7)
+        result = _row_get(row, "result", 8)
+        trace_id = _row_get(row, "trace_id", 9)
         if prev_hash != expected_prev or not entry_hash:
             broken_at = row_id
             break
         new_hash = _audit_entry_hash(
-            _audit_payload(prev_hash, ts, actor, device_id, tool, args_json, decision)
+            _audit_payload(
+                prev_hash, ts, tenant, actor, device_id, tool, args_json,
+                decision, result, trace_id,
+            )
         )
         if entry_hash == new_hash:
             expected_prev = entry_hash
             continue
         legacy_hash = _audit_entry_hash(
-            _audit_payload_legacy(prev_hash, row_id, ts, actor, device_id, tool, args_json, decision)
+            _audit_payload_legacy_current(
+                prev_hash, ts, actor, device_id, tool, args_json, decision
+            )
         )
         if entry_hash == legacy_hash:
+            legacy_rows += 1
+            expected_prev = entry_hash
+            continue
+        row_id_legacy_hash = _audit_entry_hash(
+            _audit_payload_legacy(
+                prev_hash, row_id, ts, actor, device_id, tool, args_json, decision
+            )
+        )
+        if entry_hash == row_id_legacy_hash:
             legacy_rows += 1
             expected_prev = entry_hash
             continue
@@ -1062,7 +1157,10 @@ def audit(conn: Any, *, tenant: str, actor: str, device_id: str,
         except Exception:
             prev_hash = "0" * 64
         entry_hash = _audit_entry_hash(
-            _audit_payload(prev_hash, ts, actor, device_id, tool, args_json, decision)
+            _audit_payload(
+                prev_hash, ts, tenant, actor, device_id, tool, args_json,
+                decision, safe_result, resolved_trace,
+            )
         )
         try:
             cur = conn.execute(
@@ -1356,12 +1454,13 @@ def prune_terminal_tasks(conn: Any, *, older_than_s: float) -> int:
 def retention_prune_audit(
     conn: Any, *, older_than_s: float, worm_export_ok: bool
 ) -> int:
-    """Delete audit rows older than ``older_than_s`` seconds — ONLY when
-    the WORM/SIEM export of those rows succeeded (SEC-05 / Wave 2A).
+    """Refuse audit-prefix deletion until chain checkpoints are supported.
 
-    Raises ValueError (and deletes nothing) when ``worm_export_ok`` is
-    False: audit history must be archive-then-delete, never silently
-    pruned. Returns the number of rows deleted.
+    A successful WORM/SIEM export alone does not preserve the DB chain's
+    genesis anchor: :func:`verify_audit_chain` starts from the zero hash.
+    Deleting any linked prefix would therefore make the retained suffix
+    unverifiable. Returns zero when no rows match; otherwise raises without
+    deleting anything. ``worm_export_ok`` remains a separate required gate.
     """
     if not worm_export_ok:
         raise ValueError(
@@ -1369,9 +1468,15 @@ def retention_prune_audit(
             "has not succeeded (SEC-05). Archive first, then delete."
         )
     cutoff = now() - older_than_s
-    cur = conn.execute("DELETE FROM audit WHERE ts < ?", (cutoff,))
-    conn.commit()
-    return int(cur.rowcount or 0)
+    old_count = conn.execute(
+        "SELECT COUNT(*) FROM audit WHERE ts < ?", (cutoff,)
+    ).fetchone()[0]
+    if not old_count:
+        return 0
+    raise ValueError(
+        "Audit retention refused: checkpoint-aware chain verification is not "
+        "implemented; deleting a linked prefix would break verification."
+    )
 
 
 def prune_expired_sessions(conn: Any) -> int:
