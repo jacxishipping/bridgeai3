@@ -23,9 +23,9 @@ COPY src ./src
 # the image too — without it the container crashes on boot with
 # ModuleNotFoundError: No module named 'gateway'.
 COPY deployment/oauth ./deployment/oauth
-# The Postgres boot runs migrations from the repo-root migrations/
-# directory (migrations.py refuses to start without it, DB-08).
-COPY migrations ./migrations
+# The Postgres boot runs numbered app migrations from control_plane_migrations/
+# (migrations.py refuses to start without them, DB-08).
+COPY control_plane_migrations ./control_plane_migrations
 # Ops scripts (backup/restore drill) — also used by the Render cron job.
 COPY scripts ./scripts
 RUN pip install --no-cache-dir -e .

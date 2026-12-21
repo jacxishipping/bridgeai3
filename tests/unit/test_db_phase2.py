@@ -27,7 +27,7 @@ from ai_bridge.control import db as dbmod
 from ai_bridge.control import migrations, oidc
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MIGRATIONS_DIR = REPO_ROOT / "migrations"
+MIGRATIONS_DIR = REPO_ROOT / "control_plane_migrations"
 
 
 @pytest.fixture

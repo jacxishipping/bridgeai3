@@ -5,8 +5,8 @@ Builds two SQLite databases and compares their schemas:
 
 * DB-A: ``db.connect()`` — the fresh-install path (inline ``SCHEMA`` in
   ``src/ai_bridge/control/db.py`` + ``migrations.run_migrations``).
-* DB-B: migrations alone — an empty database with only
-  ``migrations/001``-``018`` applied (the PostgreSQL path, where the
+* DB-B: app migrations alone — an empty database with only
+  ``control_plane_migrations/001``-``018`` applied (the PostgreSQL path, where the
   schema comes from migrations and ``SCHEMA`` is never executed).
 
 Both must produce identical tables, columns, indexes, foreign keys and

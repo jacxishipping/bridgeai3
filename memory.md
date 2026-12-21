@@ -19,7 +19,7 @@ AI Bridge is a multi-platform MCP server, FastAPI control plane, web management 
 | **Windows Client Tests** | `apps/windows-client.Tests/` | .NET 9 C# | Unit test runner covering agent runtime, takeover lock, native pipe framing, and tool execution (`40/40` passing). |
 | **Native Windows Agent** | `windows-agent/` | C++20, CMake, DXGI, Media Foundation | Native DLL (`ai_bridge_native.dll`), background service (`ai_bridge_service.exe`), desktop helper (`ai_bridge_desktop.exe`), and C++ unit tests (`ai_bridge_tests.exe`) for hardware H.264 capture and named-pipe IPC. |
 | **Platform Polling Agents** | `agents/{linux,macos,windows}/` | Python / Platform scripts | Host-specific polling agents isolated by OS. |
-| **Tests & Migrations** | `tests/`, `migrations/` | pytest, SQL | Unit, integration, security, and E2E suites plus DB migrations. |
+| **Tests & Migrations** | `tests/`, `control_plane_migrations/`, `migrations/` | pytest, SQL | Unit, integration, security, and E2E suites; numbered app migrations plus the generated Amplify PostgreSQL export. |
 
 ---
 

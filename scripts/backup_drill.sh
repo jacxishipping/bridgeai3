@@ -6,7 +6,7 @@
 #   env: DATABASE_URL = internal DSN of the PostgreSQL database
 #
 # Steps: pg_dump live DB -> restore into isolated ai_bridge_staging_drill ->
-# verify all migrations match migrations/[0-9]*.sql -> validate users/devices/
+# verify all app migrations match control_plane_migrations/[0-9]*.sql -> validate users/devices/
 # tasks/sessions/approvals/audit counts -> verify audit hash-chain continuity ->
 # boot the FastAPI control plane against the restored DB -> record RTO/RPO ->
 # drop the drill DB. The live database is never written to and DSN passwords

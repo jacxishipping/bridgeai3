@@ -49,7 +49,7 @@ ai-bridge-control = "ai_bridge.control.__main__:main"
 where = ["src"]
 
 [tool.setuptools.data-files]
-"share/ai-bridge/migrations" = ["migrations/*.sql"]
+"share/ai-bridge/migrations" = ["control_plane_migrations/*.sql"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

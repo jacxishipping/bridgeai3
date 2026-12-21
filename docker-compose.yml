@@ -1,6 +1,6 @@
 # Control plane + dashboard dev stack. Postgres is provided for production
 # use; the app defaults to SQLite unless you wire DATABASE_URL yourself
-# (see migrations/001_initial.sql). Do not expose :8000 publicly without
+# (see control_plane_migrations/001_initial.sql). Do not expose :8000 publicly without
 # the TLS reverse proxy in docs/remote-access.md.
 services:
   control-api:

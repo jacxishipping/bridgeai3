@@ -57,7 +57,7 @@ _CORE_TABLES = ("users", "devices", "tasks", "sessions", "approvals", "audit")
 
 
 def expected_migration_count() -> int:
-    mig_dir = REPO_ROOT / "migrations"
+    mig_dir = REPO_ROOT / "control_plane_migrations"
     return len(sorted(mig_dir.glob("[0-9][0-9][0-9]_*.sql")))
 
 

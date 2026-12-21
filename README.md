@@ -246,7 +246,8 @@ ai-bridge/
 │   ├── windows-client.Tests/ # C# unit tests for Windows Client
 │   └── windows-installer/    # Native C# .NET 9 WPF GUI Setup & Uninstaller (AIBridgeSetup.exe)
 ├── windows-agent/            # Native C++ Windows WebRTC dataplane (Preview)
-├── migrations/               # Numbered SQLite/PostgreSQL up & down migrations (001–018)
+├── control_plane_migrations/ # Numbered SQLite/PostgreSQL app up & down migrations (001–018)
+├── migrations/               # Generated timestamped PostgreSQL-only Amplify migrations
 ├── deployment/               # AWS CloudFormation, systemd, Docker/nginx, OAuth gateway, monitoring alerts
 ├── scripts/                  # Doc generators, schema parity, SBOM, release evidence, Windows setup builder
 ├── integrations/             # MCP client configs (Claude, ChatGPT, Codex, Gemini)

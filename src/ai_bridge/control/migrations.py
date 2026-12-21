@@ -53,7 +53,7 @@ from typing import Any
 
 logger = logging.getLogger("ai_bridge.migrations")
 
-_SOURCE_MIGRATIONS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "migrations"
+_SOURCE_MIGRATIONS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "control_plane_migrations"
 _INSTALLED_MIGRATIONS_DIR = Path(sysconfig.get_path("data")) / "share" / "ai-bridge" / "migrations"
 MIGRATIONS_DIR = _SOURCE_MIGRATIONS_DIR if _SOURCE_MIGRATIONS_DIR.is_dir() else _INSTALLED_MIGRATIONS_DIR
 
@@ -421,7 +421,7 @@ def run_migrations(conn: Any, dialect: str = "sqlite", migrations_dir: Path | No
     if not mdir.exists():
         raise FileNotFoundError(
             f"Migrations directory not found at {mdir}; refusing to start "
-            "with an unverified schema (DB-08). Restore the migrations/ "
+            "with an unverified schema (DB-08). Restore the control_plane_migrations/ "
             "directory from the release before starting the control plane."
         )
 

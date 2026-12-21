@@ -427,7 +427,7 @@ def _render_pg(sql: str, segments: list[tuple[str, int, int]]) -> str:
 
 #: SQLite upsert heads allowlisted for PostgreSQL translation, keyed by
 #: (or_kind, table) -> ON CONFLICT clause appended. Only ``settings``
-#: occurs in-tree (migrations/011_orchestration_plane_state.sql); any
+#: occurs in-tree (control_plane_migrations/011_orchestration_plane_state.sql); any
 #: other table is refused with ValueError instead of being rewritten.
 _PG_UPSERT_ALLOWLIST = {
     ("ignore", "settings"): "ON CONFLICT DO NOTHING",
