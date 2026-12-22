@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpDown, Download, ExternalLink, Play, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { DeadLetterRecord, DeviceRecord, TaskRecord, TraceTimeline } from "../types";
@@ -79,7 +79,12 @@ export function TasksView({
   // Dead-letter queue state (Release 2)
   const [dlqItems, setDlqItems] = useState<DeadLetterRecord[]>([]);
   const [includeReplayed, setIncludeReplayed] = useState(false);
-  const [dlqLoading, setDlqLoading] = useState(false);
+  const [dlqLoading, setDlqLoading] = useState(true);
+  const [dlqLoadState, setDlqLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [dlqLoadError, setDlqLoadError] = useState<string | null>(null);
+  const [dlqRefreshError, setDlqRefreshError] = useState<string | null>(null);
+  const dlqLoadedRef = useRef(false);
+  const dlqRequestRef = useRef(0);
   const [dlqBusyId, setDlqBusyId] = useState<string | null>(null);
 
   /** Export the visible task list. Same JSONL shape as the audit export. */
@@ -119,6 +124,10 @@ export function TasksView({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [taskTrace, setTaskTrace] = useState<TraceTimeline | null>(null);
   const [taskEvents, setTaskEvents] = useState<Array<{ id: string; event: string; created_at: number; detail_json?: string }>>([]);
+  const [timelineState, setTimelineState] = useState<"loading" | "ready" | "partial" | "error">("loading");
+  const [timelineError, setTimelineError] = useState<string | null>(null);
+  const inspectorRequestRef = useRef(0);
+  const timelineRequestRef = useRef(0);
   const [rerunConfirmOpen, setRerunConfirmOpen] = useState(false);
   const [rerunning, setRerunning] = useState(false);
 
@@ -133,19 +142,61 @@ export function TasksView({
   const [submitting, setSubmitting] = useState(false);
 
   const loadDlq = useCallback(async () => {
+    const requestId = ++dlqRequestRef.current;
+    const hasConfirmedList = dlqLoadedRef.current;
     setDlqLoading(true);
+    if (!hasConfirmedList) {
+      setDlqLoadState("loading");
+      setDlqLoadError(null);
+      setDlqRefreshError(null);
+    }
+
     try {
-      const res = await api.listDeadLetterTasks(includeReplayed);
-      setDlqItems(res.items || []);
-    } catch {
-      // Non-fatal if viewer lacks permission or older plane
+      const response: unknown = await api.listDeadLetterTasks(includeReplayed);
+      if (!response || typeof response !== "object" || Array.isArray(response)) {
+        throw new Error("The Control Plane returned an invalid dead-letter queue response.");
+      }
+      const payload = response as Record<string, unknown>;
+      if (
+        !Array.isArray(payload.items) ||
+        typeof payload.count !== "number" ||
+        !Number.isInteger(payload.count) ||
+        payload.count < 0
+      ) {
+        throw new Error("The Control Plane returned an incomplete dead-letter queue response.");
+      }
+      if (requestId !== dlqRequestRef.current) return;
+      dlqLoadedRef.current = true;
+      setDlqItems(payload.items as DeadLetterRecord[]);
+      setDlqLoadState("ready");
+      setDlqLoadError(null);
+      setDlqRefreshError(null);
+    } catch (error) {
+      if (requestId !== dlqRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading the dead-letter queue.";
+      if (dlqLoadedRef.current) {
+        setDlqRefreshError(message);
+      } else {
+        setDlqLoadState("error");
+        setDlqLoadError(message);
+      }
     } finally {
-      setDlqLoading(false);
+      if (requestId === dlqRequestRef.current) setDlqLoading(false);
     }
   }, [api, includeReplayed]);
 
   useEffect(() => {
+    dlqRequestRef.current += 1;
+    dlqLoadedRef.current = false;
+    setDlqItems([]);
+    setDlqLoadState("loading");
+    setDlqLoadError(null);
+    setDlqRefreshError(null);
+    setDlqLoading(true);
     void loadDlq();
+    return () => {
+      dlqRequestRef.current += 1;
+    };
   }, [loadDlq]);
 
   const unreplayedDlqCount = useMemo(
@@ -189,31 +240,83 @@ export function TasksView({
     return "muted";
   }
 
+  async function loadTaskTimeline(taskId: string, traceId: string | undefined, inspectorRequestId: number) {
+    const requestId = ++timelineRequestRef.current;
+    const isCurrent = () =>
+      inspectorRequestId === inspectorRequestRef.current && requestId === timelineRequestRef.current;
+
+    setTimelineState("loading");
+    setTimelineError(null);
+    setTaskTrace(null);
+    setTaskEvents([]);
+
+    let traceError: string | null = null;
+    if (traceId) {
+      try {
+        const trace = await api.getTrace(traceId);
+        if (!isCurrent()) return;
+        setTaskTrace(trace);
+        setTimelineState("ready");
+        return;
+      } catch (error) {
+        if (!isCurrent()) return;
+        traceError = error instanceof Error ? error.message : "Trace request failed.";
+      }
+    }
+
+    try {
+      const events = await api.getTaskEvents(taskId);
+      if (!isCurrent()) return;
+      setTaskEvents(events);
+      if (traceError) {
+        setTimelineState("partial");
+        setTimelineError(`The full trace could not be loaded. Showing task events only. ${traceError}`);
+      } else {
+        setTimelineState("ready");
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      const eventsError = error instanceof Error ? error.message : "Task events request failed.";
+      setTimelineState("error");
+      setTimelineError(
+        traceError
+          ? `Neither the full trace nor task events could be loaded. Trace: ${traceError} Events: ${eventsError}`
+          : eventsError,
+      );
+    }
+  }
+
+  function closeTaskDrawer() {
+    inspectorRequestRef.current += 1;
+    timelineRequestRef.current += 1;
+    setInspectedTask(null);
+    setLoadingDetail(false);
+    setTimelineState("loading");
+    setTimelineError(null);
+  }
+
   async function openTaskDrawer(task: TaskRecord) {
+    const inspectorRequestId = ++inspectorRequestRef.current;
     setInspectedTask(task);
     setTaskDetail(task);
     setTaskTrace(null);
     setTaskEvents([]);
+    setTimelineState("loading");
+    setTimelineError(null);
     setRerunConfirmOpen(false);
     setLoadingDetail(true);
+    let full = task;
     try {
-      const full = await api.getTask(task.id);
+      full = await api.getTask(task.id);
+      if (inspectorRequestId !== inspectorRequestRef.current) return;
       setTaskDetail(full);
-      if (full.trace_id) {
-        api
-          .getTrace(full.trace_id)
-          .then((tr) => setTaskTrace(tr))
-          .catch(() => setTaskTrace(null));
-      }
-      api
-        .getTaskEvents(task.id)
-        .then((evs) => setTaskEvents(evs || []))
-        .catch(() => setTaskEvents([]));
     } catch {
       // Keep projected task data if detail fetch fails
     } finally {
-      setLoadingDetail(false);
+      if (inspectorRequestId === inspectorRequestRef.current) setLoadingDetail(false);
     }
+    if (inspectorRequestId !== inspectorRequestRef.current) return;
+    await loadTaskTimeline(task.id, full.trace_id || task.trace_id, inspectorRequestId);
   }
 
   async function handlePreflight() {
@@ -572,7 +675,7 @@ export function TasksView({
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500 }}>
               <AlertTriangle size={15} style={{ color: "var(--warn)" }} />
-              Dead-Lettered Tasks ({dlqItems.length})
+              Dead-Lettered Tasks ({dlqLoadState === "ready" ? dlqItems.length : "—"})
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-secondary)" }}>
@@ -580,10 +683,25 @@ export function TasksView({
                 Include replayed
               </label>
               <Button size="sm" disabled={dlqLoading} onClick={() => void loadDlq()}>
-                <RefreshCw size={12} /> Refresh
+                <RefreshCw size={12} /> {dlqLoading && dlqLoadState === "ready" ? "Refreshing…" : "Refresh"}
               </Button>
             </div>
           </div>
+
+          {dlqLoadState === "ready" && dlqRefreshError && (
+            <div style={{ padding: "10px 12px 0" }}>
+              <StateBanner
+                kind="degraded"
+                title="Couldn't refresh the dead-letter queue"
+                detail={`Showing the last confirmed list. ${dlqRefreshError}`}
+                action={
+                  <Button size="sm" disabled={dlqLoading} onClick={() => void loadDlq()}>
+                    {dlqLoading ? "Refreshing…" : "Retry"}
+                  </Button>
+                }
+              />
+            </div>
+          )}
 
           <div className="table-wrap">
             <table className="saas-table">
@@ -598,10 +716,30 @@ export function TasksView({
                 </tr>
               </thead>
               <tbody>
-                {dlqItems.length === 0 ? (
+                {dlqLoadState === "loading" ? (
+                  <tr>
+                    <td colSpan={6} style={{ padding: 20 }}>
+                      <div role="status" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading dead-letter queue…</span>
+                        <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+                      </div>
+                    </td>
+                  </tr>
+                ) : dlqLoadState === "error" ? (
+                  <tr>
+                    <td colSpan={6} style={{ padding: 12 }}>
+                      <StateBanner
+                        kind="offline"
+                        title="Couldn't load the dead-letter queue"
+                        detail={dlqLoadError ?? "The Control Plane did not return a usable dead-letter queue."}
+                        action={<Button size="sm" disabled={dlqLoading} onClick={() => void loadDlq()}>Retry</Button>}
+                      />
+                    </td>
+                  </tr>
+                ) : dlqItems.length === 0 ? (
                   <tr>
                     <td colSpan={6} style={{ textAlign: "center", padding: 28, color: "var(--text-muted)" }}>
-                      {dlqLoading ? "Loading dead-letter queue..." : "No dead-lettered tasks. Exhausted retries and lease timeouts appear here."}
+                      No dead-lettered tasks. Exhausted retries and lease timeouts appear here.
                     </td>
                   </tr>
                 ) : (
@@ -806,7 +944,7 @@ export function TasksView({
         open={Boolean(inspectedTask)}
         title={inspectedTask ? `Task · ${inspectedTask.tool}` : "Task Inspector"}
         subtitle={inspectedTask?.id}
-        onClose={() => setInspectedTask(null)}
+        onClose={closeTaskDrawer}
         footer={
           inspectedTask && (
             <>
@@ -829,7 +967,7 @@ export function TasksView({
                 <Button
                   onClick={() => {
                     const tid = taskDetail.trace_id!;
-                    setInspectedTask(null);
+                    closeTaskDrawer();
                     onInspectTrace(tid);
                   }}
                 >
@@ -842,14 +980,14 @@ export function TasksView({
                   onClick={async () => {
                     await api.cancelTask(inspectedTask.id);
                     onToast(`Cancelled ${inspectedTask.id}`);
-                    setInspectedTask(null);
+                    closeTaskDrawer();
                     await onRefresh();
                   }}
                 >
                   Cancel Task
                 </Button>
               )}
-              <Button variant="primary" onClick={() => setInspectedTask(null)}>
+              <Button variant="primary" onClick={closeTaskDrawer}>
                 Close
               </Button>
             </>
@@ -980,7 +1118,34 @@ export function TasksView({
               <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 8 }}>
                 Approval-to-Audit Timeline
               </div>
-              {(() => {
+              {timelineState === "loading" && (
+                <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                  Loading task timeline…
+                </span>
+              )}
+              {(timelineState === "partial" || timelineState === "error") && (
+                <StateBanner
+                  kind={timelineState === "error" ? "offline" : "degraded"}
+                  title={timelineState === "error" ? "Couldn't load task timeline" : "Full trace unavailable"}
+                  detail={timelineError ?? "Retry to load the task timeline."}
+                  action={
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        if (!inspectedTask) return;
+                        void loadTaskTimeline(
+                          inspectedTask.id,
+                          taskDetail.trace_id || inspectedTask.trace_id,
+                          inspectorRequestRef.current,
+                        );
+                      }}
+                    >
+                      <RefreshCw size={12} /> Retry
+                    </Button>
+                  }
+                />
+              )}
+              {(timelineState === "ready" || timelineState === "partial") && (() => {
                 const items: Array<{ id: string; title: string; meta: string; color: string; ts: number }> = [];
                 if (taskTrace) {
                   for (const ap of taskTrace.approvals || []) {
@@ -1026,7 +1191,7 @@ export function TasksView({
                   <TimelineFeed items={items} />
                 ) : (
                   <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    No lifecycle or audit events recorded for this task yet.
+                    No lifecycle or audit events are available for this task yet.
                   </div>
                 );
               })()}

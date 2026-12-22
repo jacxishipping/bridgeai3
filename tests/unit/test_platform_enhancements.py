@@ -208,6 +208,11 @@ def test_alerts_config_test_deliveries_and_backups(tmp_path, monkeypatch):
         assert {d["channel"] for d in deliveries[:2]} == {"slack", "discord"}
 
         # Backups create, list, download
+        b_empty = client.get("/api/admin/backups", headers=HEADERS)
+        assert b_empty.status_code == 200
+        assert b_empty.json()["items"] == []
+        assert isinstance(b_empty.json()["backend"], str)
+
         b_create = client.post("/api/admin/backups", headers=HEADERS)
         assert b_create.status_code == 200
         filename = b_create.json()["filename"]

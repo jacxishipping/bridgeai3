@@ -422,6 +422,7 @@ export interface ConnectionsSummary {
   mcp: { up: boolean; port: number };
   oauth_gateway: { up: boolean; port: number };
   chatgpt: {
+    registry_available?: boolean;
     clients: Array<{
       client_id: string;
       client_id_prefix: string;
@@ -887,4 +888,3 @@ export interface TenantUsageSummary {
     memory_chunks: number;
   };
 }
-

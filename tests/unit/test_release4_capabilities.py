@@ -7,6 +7,7 @@ RBAC, tenant isolation, and security invariants.
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import sys
 import time
@@ -373,3 +374,51 @@ def test_cross_platform_desktop_capability_contract(tmp_path: Path):
     assert c_mac["platform_family"] == "Darwin"
     assert c_mac["interactive_input_supported"] is False
     assert c_mac["advertised_mode"] == "view_only"
+
+
+def test_connections_distinguishes_empty_oauth_registry_from_unavailable(tmp_path: Path, monkeypatch):
+    client = _make_client(tmp_path)
+    headers = {"X-Admin-Token": TOKEN}
+
+    missing_db = tmp_path / "missing-oauth.db"
+    monkeypatch.setenv("AI_BRIDGE_OAUTH_DB", str(missing_db))
+    unavailable = client.get("/api/connections", headers=headers)
+    assert unavailable.status_code == 200
+    assert unavailable.json()["chatgpt"]["registry_available"] is False
+    assert unavailable.json()["chatgpt"]["clients"] == []
+
+    empty_db = tmp_path / "empty-oauth.db"
+    with sqlite3.connect(empty_db) as db:
+        db.execute("CREATE TABLE clients (client_id TEXT, client_name TEXT, redirect_uris TEXT, created_at REAL)")
+        db.execute("CREATE TABLE tokens (kind TEXT, created_at REAL, expires_at REAL, revoked INTEGER)")
+    monkeypatch.setenv("AI_BRIDGE_OAUTH_DB", str(empty_db))
+    empty = client.get("/api/connections", headers=headers)
+    assert empty.status_code == 200
+    assert empty.json()["chatgpt"]["registry_available"] is True
+    assert empty.json()["chatgpt"]["clients"] == []
+    assert empty.json()["chatgpt"]["total_tokens"] == 0
+
+
+def test_mcp_policy_route_reports_store_read_availability(tmp_path: Path, monkeypatch):
+    from ai_bridge.control import mcp_oauth
+
+    client = _make_client(tmp_path)
+    headers = {"X-Admin-Token": TOKEN}
+
+    empty = client.get("/api/mcp/tool-policies", headers=headers)
+    assert empty.status_code == 200
+    assert empty.json()["policies"] == {}
+    assert empty.json()["store_available"] is True
+
+    class BrokenConnection:
+        def execute(self, *_args):
+            raise sqlite3.OperationalError("settings read failed")
+
+    assert mcp_oauth.get_mcp_tool_policies_with_status(BrokenConnection()) == ({}, False)
+    # The enforcement-facing helper keeps its legacy empty-map fallback.
+    assert mcp_oauth.get_mcp_tool_policies(BrokenConnection()) == {}
+    monkeypatch.setattr(mcp_oauth, "get_mcp_tool_policies_with_status", lambda _conn: ({}, False))
+    unavailable = client.get("/api/mcp/tool-policies", headers=headers)
+    assert unavailable.status_code == 200
+    assert unavailable.json()["policies"] == {}
+    assert unavailable.json()["store_available"] is False

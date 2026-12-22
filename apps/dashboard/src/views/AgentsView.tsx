@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Play, RefreshCw, Send, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { AgentMemoryChunk, AgentRecord, AgentRunRecord, Density, DeviceRecord } from "../types";
@@ -8,6 +8,7 @@ import {
   Button,
   Modal,
   SlideOverDrawer,
+  StateBanner,
   StatusBadge,
   SurfaceCard,
   Toggle,
@@ -68,6 +69,12 @@ export function AgentsView({
   onToast: (msg: string) => void;
 }) {
   const [agents, setAgents] = useState<AgentRecord[] | null>(null);
+  const [agentLoadState, setAgentLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [agentLoadError, setAgentLoadError] = useState<string | null>(null);
+  const [agentRefreshError, setAgentRefreshError] = useState<string | null>(null);
+  const [agentListLoading, setAgentListLoading] = useState(true);
+  const agentsLoadedRef = useRef(false);
+  const agentRequestRef = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState>(emptyEditor);
   const [saving, setSaving] = useState(false);
@@ -85,16 +92,49 @@ export function AgentsView({
   const [asking, setAsking] = useState(false);
 
   const load = useCallback(async () => {
-    try {
-      setAgents(await api.listAgents());
-    } catch (err) {
-      setAgents([]);
-      onToast(err instanceof Error ? err.message : "Could not load agents");
+    const requestId = ++agentRequestRef.current;
+    const hasConfirmedList = agentsLoadedRef.current;
+    setAgentListLoading(true);
+    if (!hasConfirmedList) {
+      setAgentLoadState("loading");
+      setAgentLoadError(null);
+      setAgentRefreshError(null);
     }
-  }, [api, onToast]);
+
+    try {
+      const result = await api.listAgents();
+      if (requestId !== agentRequestRef.current) return;
+      agentsLoadedRef.current = true;
+      setAgents(result);
+      setAgentLoadState("ready");
+      setAgentLoadError(null);
+      setAgentRefreshError(null);
+    } catch (error) {
+      if (requestId !== agentRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading agents.";
+      if (agentsLoadedRef.current) {
+        setAgentRefreshError(message);
+      } else {
+        setAgentLoadState("error");
+        setAgentLoadError(message);
+      }
+    } finally {
+      if (requestId === agentRequestRef.current) setAgentListLoading(false);
+    }
+  }, [api]);
 
   useEffect(() => {
+    agentRequestRef.current += 1;
+    agentsLoadedRef.current = false;
+    setAgents(null);
+    setAgentLoadState("loading");
+    setAgentLoadError(null);
+    setAgentRefreshError(null);
+    setAgentListLoading(true);
     void load();
+    return () => {
+      agentRequestRef.current += 1;
+    };
   }, [load]);
 
   const openEditor = (agent: AgentRecord | null) => {
@@ -367,13 +407,13 @@ export function AgentsView({
       <SurfaceCard>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div style={{ display: "flex", gap: 18, fontSize: 12, color: "var(--text-muted)" }} className="mono">
-            <span>{counts.total} total</span>
-            <span>{counts.active} active</span>
-            <span>{counts.failing} failing</span>
+            <span>{agentLoadState === "ready" ? counts.total : "—"} total</span>
+            <span>{agentLoadState === "ready" ? counts.active : "—"} active</span>
+            <span>{agentLoadState === "ready" ? counts.failing : "—"} failing</span>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <Button variant="ghost" size="sm" onClick={() => void load()}>
-              <RefreshCw size={14} /> Refresh
+            <Button variant="ghost" size="sm" disabled={agentListLoading} onClick={() => void load()}>
+              <RefreshCw size={14} /> {agentListLoading && agentLoadState === "ready" ? "Refreshing…" : "Refresh"}
             </Button>
             <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
               <Bot size={14} /> New agent
@@ -383,27 +423,55 @@ export function AgentsView({
       </SurfaceCard>
 
       <SurfaceCard>
-        {agents === null ? (
-          <div style={{ padding: 20, color: "var(--text-muted)", fontSize: 13 }}>Loading agents…</div>
-        ) : agents.length === 0 ? (
-          <EmptyState
-            title="No agents yet"
-            detail="An agent is an objective plus a schedule. Create one to let it inspect devices, run tools and keep memory between runs."
-            action={
-              <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
-                Create the first agent
-              </Button>
-            }
+        {agentLoadState === "loading" ? (
+          <div role="status" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Loading agents…</span>
+            <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+          </div>
+        ) : agentLoadState === "error" ? (
+          <StateBanner
+            kind="offline"
+            title="Couldn't load agents"
+            detail={agentLoadError ?? "The Control Plane did not return a usable agents list."}
+            action={<Button size="sm" disabled={agentListLoading} onClick={() => void load()}>Retry</Button>}
           />
         ) : (
-          <DataTable
-            columns={columns}
-            rows={agents}
-            rowKey={(a) => a.id}
-            density={density === "compact" ? "compact" : "normal"}
-            onRowClick={(a) => void openDetail(a)}
-            caption="Custom agents"
-          />
+          <>
+            {agentRefreshError && (
+              <div style={{ padding: "10px 12px 0" }}>
+                <StateBanner
+                  kind="degraded"
+                  title="Couldn't refresh agents"
+                  detail={`Showing the last confirmed agent list. ${agentRefreshError}`}
+                  action={
+                    <Button size="sm" disabled={agentListLoading} onClick={() => void load()}>
+                      {agentListLoading ? "Refreshing…" : "Retry"}
+                    </Button>
+                  }
+                />
+              </div>
+            )}
+            {(agents ?? []).length === 0 ? (
+              <EmptyState
+                title="No agents yet"
+                detail="An agent is an objective plus a schedule. Create one to let it inspect devices, run tools and keep memory between runs."
+                action={
+                  <Button variant="primary" size="sm" onClick={() => openEditor(null)}>
+                    Create the first agent
+                  </Button>
+                }
+              />
+            ) : (
+              <DataTable
+                columns={columns}
+                rows={agents ?? []}
+                rowKey={(a) => a.id}
+                density={density === "compact" ? "compact" : "normal"}
+                onRowClick={(a) => void openDetail(a)}
+                caption="Custom agents"
+              />
+            )}
+          </>
         )}
       </SurfaceCard>
 

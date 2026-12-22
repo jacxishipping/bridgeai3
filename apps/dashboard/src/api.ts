@@ -430,7 +430,11 @@ export class ApiClient {
   }
 
   async getTaskEvents(taskId: string): Promise<Array<{ id: string; event: string; detail?: Record<string, unknown>; detail_json?: string; created_at: number; trace_id?: string }>> {
-    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/events`);
+    const response = await this.request<{ events?: unknown }>(`/api/tasks/${encodeURIComponent(taskId)}/events`);
+    if (!Array.isArray(response.events)) {
+      throw new Error("The Control Plane returned an invalid task-events response.");
+    }
+    return response.events as Array<{ id: string; event: string; detail?: Record<string, unknown>; detail_json?: string; created_at: number; trace_id?: string }>;
   }
 
   async getTask(taskId: string): Promise<TaskRecord> {
@@ -545,10 +549,17 @@ export class ApiClient {
 
   // Terminal
   async listTerminalSessions(deviceId: string): Promise<TerminalSessionSummary[]> {
-    const res = await this.request<{ sessions: TerminalSessionSummary[] }>(
+    const response: unknown = await this.request(
       `/api/devices/${encodeURIComponent(deviceId)}/terminal/sessions`,
     );
-    return res.sessions || [];
+    if (!response || typeof response !== "object" || Array.isArray(response)) {
+      throw new Error("The Control Plane returned an invalid terminal sessions response.");
+    }
+    const payload = response as Record<string, unknown>;
+    if (!Array.isArray(payload.sessions)) {
+      throw new Error("The Control Plane returned an incomplete terminal sessions response.");
+    }
+    return payload.sessions as TerminalSessionSummary[];
   }
 
   async createTerminalSession(deviceId: string, cols = 110, rows = 30): Promise<TerminalSessionSummary> {
@@ -621,8 +632,15 @@ export class ApiClient {
 
   async listMcpServers(tenant?: string): Promise<McpServerRecord[]> {
     const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
-    const res = await this.request<{ ok: boolean; servers: McpServerRecord[] }>(`/api/mcp/servers${q}`);
-    return res.servers || [];
+    const response: unknown = await this.request(`/api/mcp/servers${q}`);
+    if (!response || typeof response !== "object" || Array.isArray(response)) {
+      throw new Error("The Control Plane returned an invalid MCP servers response.");
+    }
+    const payload = response as Record<string, unknown>;
+    if (payload.ok !== true || !Array.isArray(payload.servers)) {
+      throw new Error("The Control Plane returned an incomplete MCP servers response.");
+    }
+    return payload.servers as McpServerRecord[];
   }
 
   async createMcpServer(payload: {
@@ -772,8 +790,15 @@ export class ApiClient {
   // Custom agents (autonomous agents with memory and tool access)
   async listAgents(tenant?: string): Promise<AgentRecord[]> {
     const q = tenant ? `?tenant=${encodeURIComponent(tenant)}` : "";
-    const res = await this.request<{ ok: boolean; agents: AgentRecord[] }>(`/api/agents${q}`);
-    return res.agents || [];
+    const response: unknown = await this.request(`/api/agents${q}`);
+    if (!response || typeof response !== "object" || Array.isArray(response)) {
+      throw new Error("The Control Plane returned an invalid agents response.");
+    }
+    const payload = response as Record<string, unknown>;
+    if (payload.ok !== true || !Array.isArray(payload.agents)) {
+      throw new Error("The Control Plane returned an incomplete agents response.");
+    }
+    return payload.agents as AgentRecord[];
   }
 
   async createAgent(payload: {

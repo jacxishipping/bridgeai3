@@ -91,6 +91,32 @@ class TestPolicyRoundTrip:
         for key, want in FULL_POLICY.items():
             assert got.get(key) == want, f"{key!r} was lost on read-back"
 
+    def test_environment_default_baseline_is_version_zero_then_first_save_is_version_one(
+        self, client, monkeypatch
+    ):
+        monkeypatch.setenv("AI_BRIDGE_ALLOW_TIER3", "1")
+        monkeypatch.setenv("AI_BRIDGE_DESKTOP_ENABLED", "1")
+
+        initial = client.get("/api/policies", headers=_headers())
+        assert initial.status_code == 200, initial.text
+        assert initial.json() == {
+            "version": 0,
+            "policy": {
+                "allow_tier3": True,
+                "desktop_enabled": True,
+                "allowed_apps": [],
+                "allowed_services": [],
+            },
+            "note": "No versioned policy yet; environment defaults apply.",
+        }
+
+        saved = client.post("/api/policies", json=FULL_POLICY, headers=_headers())
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["version"] == 1
+        current = client.get("/api/policies", headers=_headers())
+        assert current.status_code == 200
+        assert current.json()["version"] == 1
+
     def test_once_dropped_fields_reach_the_database(self, client):
         """The regression this file exists for: the JSON in the policies
         table must actually contain the toggles, not just accept them."""

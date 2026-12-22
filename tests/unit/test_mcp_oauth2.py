@@ -14,6 +14,16 @@ from ai_bridge.control.app import create_app
 ADMIN = "test-admin-token-oauth2"
 
 
+def test_mcp_server_list_returns_valid_empty_collection(tmp_path):
+    app = create_app(db_path=tmp_path / "ctrl.db", admin_token=ADMIN)
+    client = TestClient(app)
+
+    response = client.get("/api/mcp/servers", headers={"X-Admin-Token": ADMIN})
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True, "servers": []}
+
+
 def test_mcp_oauth2_client_credentials_and_auto_refresh(monkeypatch, tmp_path):
     token_calls = []
     # SEC-06: MCP OAuth secrets are encrypted at rest; a Fernet key must be

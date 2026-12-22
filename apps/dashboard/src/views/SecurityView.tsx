@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Check, Download, RefreshCw, ShieldAlert, Upload, X } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { ApprovalRecord, AuditRecord, DeviceRecord, PolicyHistoryEntry, PolicyState } from "../types";
@@ -45,6 +46,118 @@ const PREPUBLISH_SIM_TOOLS = [
   "delete_workspace_file",
 ];
 
+type PolicyLoadStatus = "loading" | "ready" | "error";
+
+type PolicyResponse = {
+  version: number;
+  policy: Partial<PolicyState>;
+  note?: string;
+};
+
+const POLICY_BOOLEAN_FIELDS = [
+  "allow_writes",
+  "allow_tier3",
+  "allow_file_deletion",
+  "allow_shell",
+  "allow_package_install",
+  "desktop_enabled",
+] as const;
+const POLICY_LIST_FIELDS = ["allowed_apps", "allowed_services"] as const;
+const POLICY_FIELDS = new Set<string>([
+  ...POLICY_BOOLEAN_FIELDS,
+  ...POLICY_LIST_FIELDS,
+  "max_tier_unattended",
+]);
+
+function parsePolicyResponse(value: unknown): PolicyResponse {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("The Control Plane returned an invalid policy response.");
+  }
+
+  const response = value as Record<string, unknown>;
+  const rawPolicy = response.policy;
+  if (
+    typeof response.version !== "number" ||
+    !Number.isInteger(response.version) ||
+    response.version < 0 ||
+    !rawPolicy ||
+    typeof rawPolicy !== "object" ||
+    Array.isArray(rawPolicy) ||
+    (response.note !== undefined && typeof response.note !== "string")
+  ) {
+    throw new Error("The Control Plane returned an incomplete policy response.");
+  }
+
+  const policy = rawPolicy as Record<string, unknown>;
+  if (!Object.keys(policy).some((key) => POLICY_FIELDS.has(key))) {
+    throw new Error("The Control Plane returned a policy with no recognized settings.");
+  }
+  for (const key of POLICY_BOOLEAN_FIELDS) {
+    if (key in policy && typeof policy[key] !== "boolean") {
+      throw new Error(`The Control Plane returned an invalid policy setting: ${key}.`);
+    }
+  }
+  for (const key of POLICY_LIST_FIELDS) {
+    if (key in policy && (!Array.isArray(policy[key]) || policy[key].some((item) => typeof item !== "string"))) {
+      throw new Error(`The Control Plane returned an invalid policy setting: ${key}.`);
+    }
+  }
+  if (
+    "max_tier_unattended" in policy &&
+    (typeof policy.max_tier_unattended !== "number" || !Number.isInteger(policy.max_tier_unattended))
+  ) {
+    throw new Error("The Control Plane returned an invalid policy setting: max_tier_unattended.");
+  }
+  if ("note" in policy && typeof policy.note !== "string") {
+    throw new Error("The Control Plane returned an invalid policy setting: note.");
+  }
+
+  return {
+    version: response.version,
+    policy: policy as Partial<PolicyState>,
+    ...(typeof response.note === "string" ? { note: response.note } : {}),
+  };
+}
+
+function PolicyStateNotice({
+  kind,
+  title,
+  detail,
+  action,
+}: {
+  kind: "loading" | "info" | "error";
+  title: string;
+  detail: string;
+  action?: ReactNode;
+}) {
+  const isError = kind === "error";
+  return (
+    <div
+      role={isError ? "alert" : "status"}
+      className="state-banner"
+      style={{
+        padding: "12px 14px",
+        borderRadius: 10,
+        border: `1px solid ${isError ? "rgba(229, 72, 77, 0.35)" : "var(--border-hair)"}`,
+        background: isError ? "rgba(229, 72, 77, 0.08)" : "var(--bg-raised)",
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 10,
+      }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+        <span style={{ fontSize: 13, fontWeight: 500, color: isError ? "var(--err)" : "var(--text-primary)" }}>
+          {title}
+        </span>
+        <span style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 }}>{detail}</span>
+      </div>
+      {action && <div style={{ flexShrink: 0 }}>{action}</div>}
+    </div>
+  );
+}
+
 function formatExpiry(expiresAt?: number | null): { label: string; expired: boolean } {
   if (!expiresAt) return { label: "No expiry set", expired: false };
   const remainingSec = Math.floor(expiresAt - Date.now() / 1000);
@@ -75,7 +188,14 @@ export function SecurityView({
   const [history, setHistory] = useState<PolicyHistoryEntry[]>([]);
   const [livePolicy, setLivePolicy] = useState<PolicyState>(DEFAULT_POLICY);
   const [policy, setPolicy] = useState<PolicyState>(DEFAULT_POLICY);
+  const [policyLoadState, setPolicyLoadState] = useState<PolicyLoadStatus>("loading");
+  const [policyLoadError, setPolicyLoadError] = useState<string | null>(null);
+  const [policyRefreshError, setPolicyRefreshError] = useState<string | null>(null);
+  const [policyNote, setPolicyNote] = useState<string | null>(null);
+  const [policyRefreshing, setPolicyRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const confirmedPolicyRef = useRef<PolicyResponse | null>(null);
+  const policyReady = policyLoadState === "ready" && !policyRefreshing;
 
   // Pre-publish Diff + Blast Radius + Simulation Review Modal (Release 3)
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -92,20 +212,42 @@ export function SecurityView({
   const [simTool, setSimTool] = useState("run_shell");
   const [simResult, setSimResult] = useState<string>("");
 
+  function applyPolicyResponse(response: PolicyResponse) {
+    const merged = { ...DEFAULT_POLICY, ...response.policy };
+    confirmedPolicyRef.current = { ...response, policy: merged };
+    setPolicyVersion(response.version);
+    setLivePolicy(merged);
+    setPolicy(merged);
+    setPolicyNote(response.note ?? null);
+    setPolicyLoadState("ready");
+    setPolicyLoadError(null);
+    setPolicyRefreshError(null);
+  }
+
   async function loadPolicyState() {
-    const [cur, hist] = await Promise.all([
-      api.getPolicy().catch(() => null),
-      api.getPolicyHistory().catch(() => []),
-    ]);
-    if (cur) {
-      setPolicyVersion(cur.version);
-      if (cur.policy) {
-        const merged = { ...DEFAULT_POLICY, ...cur.policy };
-        setLivePolicy(merged);
-        setPolicy(merged);
-      }
+    if (confirmedPolicyRef.current) {
+      setPolicyRefreshing(true);
+      setPolicyRefreshError(null);
+    } else {
+      setPolicyLoadState("loading");
+      setPolicyLoadError(null);
     }
-    setHistory(hist);
+
+    void api.getPolicyHistory().then(setHistory).catch(() => setHistory([]));
+    try {
+      applyPolicyResponse(parsePolicyResponse(await api.getPolicy()));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error while loading policy.";
+      if (confirmedPolicyRef.current) {
+        setPolicyLoadState("ready");
+        setPolicyRefreshError(message);
+      } else {
+        setPolicyLoadState("error");
+        setPolicyLoadError(message);
+      }
+    } finally {
+      setPolicyRefreshing(false);
+    }
   }
 
   useEffect(() => {
@@ -143,6 +285,7 @@ export function SecurityView({
   }, [livePolicy, policy]);
 
   async function openPublishReview() {
+    if (!policyReady) return;
     setReviewOpen(true);
     setReviewLoading(true);
     try {
@@ -163,10 +306,12 @@ export function SecurityView({
   }
 
   async function confirmPublishPolicy() {
+    if (!policyReady) return;
     setSaving(true);
     try {
-      const res = await api.savePolicy(policy);
-      setPolicyVersion(res.version);
+      const res = parsePolicyResponse(await api.savePolicy(policy));
+      if (res.version < 1) throw new Error("The Control Plane returned an invalid published policy version.");
+      applyPolicyResponse(res);
       setReviewOpen(false);
       onToast(`Published global policy v${res.version}`);
       await loadPolicyState();
@@ -346,78 +491,113 @@ export function SecurityView({
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={{ fontSize: 14, fontWeight: 500 }}>Global Execution Policy</span>
             <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              v{policyVersion} · {inheritingDevices.length} inheriting
+              {policyReady
+                ? `v${policyVersion}`
+                : policyLoadState === "error"
+                  ? "Baseline unavailable"
+                  : "Loading baseline"} · {inheritingDevices.length} inheriting
             </span>
           </div>
 
-          {/* Named controls with per-field help. Editing is a draft: nothing
-              is live until the review gate publishes a new version. */}
-          <PolicyForm
-            value={policy}
-            onChange={setPolicy}
-            onSave={() => void openPublishReview()}
-            saving={saving}
-            dirty={policyDiffs.length > 0}
-            onReset={() => setPolicy(livePolicy)}
-            actions={
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  flex: 1,
-                }}
-              >
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  <Button
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        const bundle = await api.exportPolicyBundle();
-                        const blob = new Blob([JSON.stringify(bundle, null, 2)], {
-                          type: "application/json",
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `policy-bundle-v${bundle.source_version}.json`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                        onToast(`Exported signed policy bundle (v${bundle.source_version})`);
-                      } catch (err) {
-                        onToast(err instanceof Error ? err.message : "Export failed");
-                      }
+          {(policyLoadState === "loading" || policyRefreshing) ? (
+            <PolicyStateNotice
+              kind="loading"
+              title={policyRefreshing ? "Refreshing policy baseline" : "Loading policy baseline"}
+              detail="Policy controls will be available once the Control Plane confirms the current policy."
+            />
+          ) : policyLoadState === "error" ? (
+            <PolicyStateNotice
+              kind="error"
+              title="Couldn't load the current policy"
+              detail={policyLoadError ?? "The Control Plane did not return a usable policy baseline."}
+              action={<Button size="sm" onClick={() => void loadPolicyState()}>Retry</Button>}
+            />
+          ) : (
+            <>
+              {policyRefreshError && (
+                <PolicyStateNotice
+                  kind="error"
+                  title="Couldn't refresh the current policy"
+                  detail={`Showing the last confirmed v${policyVersion}. ${policyRefreshError}`}
+                  action={<Button size="sm" onClick={() => void loadPolicyState()}>Retry</Button>}
+                />
+              )}
+              {policyVersion === 0 && (
+                <PolicyStateNotice
+                  kind="info"
+                  title="Environment defaults are active"
+                  detail={`${policyNote ?? "No versioned policy yet; environment defaults apply."} Publishing your first change will create version 1.`}
+                />
+              )}
+              {/* Editing is a draft: nothing is live until the review gate publishes a new version. */}
+              <PolicyForm
+                value={policy}
+                onChange={setPolicy}
+                onSave={() => void openPublishReview()}
+                saving={saving}
+                dirty={policyDiffs.length > 0}
+                onReset={() => setPolicy(livePolicy)}
+                actions={
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      flex: 1,
                     }}
                   >
-                    <Download size={12} /> Export signed
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setImportPreview(null);
-                      setImportOpen(true);
-                    }}
-                  >
-                    <Upload size={12} /> Import signed
-                  </Button>
-                  {policyDiffs.length > 0 && (
-                    <Button size="sm" variant="ghost" onClick={() => setPolicy(livePolicy)}>
-                      Discard
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            const bundle = await api.exportPolicyBundle();
+                            const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+                              type: "application/json",
+                            });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `policy-bundle-v${bundle.source_version}.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            onToast(`Exported signed policy bundle (v${bundle.source_version})`);
+                          } catch (err) {
+                            onToast(err instanceof Error ? err.message : "Export failed");
+                          }
+                        }}
+                      >
+                        <Download size={12} /> Export signed
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setImportPreview(null);
+                          setImportOpen(true);
+                        }}
+                      >
+                        <Upload size={12} /> Import signed
+                      </Button>
+                      {policyDiffs.length > 0 && (
+                        <Button size="sm" variant="ghost" onClick={() => setPolicy(livePolicy)}>
+                          Discard
+                        </Button>
+                      )}
+                    </div>
+                    <Button
+                      variant="primary"
+                      disabled={saving || policyDiffs.length === 0 || !policyReady}
+                      onClick={() => void openPublishReview()}
+                    >
+                      <ShieldAlert size={13} /> Review and publish ({policyDiffs.length})
                     </Button>
-                  )}
-                </div>
-                <Button
-                  variant="primary"
-                  disabled={saving || policyDiffs.length === 0}
-                  onClick={() => void openPublishReview()}
-                >
-                  <ShieldAlert size={13} /> Review and publish ({policyDiffs.length})
-                </Button>
-              </div>
-            }
-          />
+                  </div>
+                }
+              />
+            </>
+          )}
         </SurfaceCard>
 
         <SurfaceCard style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
@@ -425,16 +605,26 @@ export function SecurityView({
           <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>
             Test how the policy engine evaluates any tool under your draft toggles without executing anything.
           </p>
+          {!policyReady && (
+            <PolicyStateNotice
+              kind="info"
+              title="Simulator unavailable"
+              detail="Load a confirmed policy baseline to evaluate draft settings. Retry in the policy panel above."
+            />
+          )}
           <div style={{ display: "flex", gap: 8 }}>
             <input
               type="text"
               className="field mono"
+              disabled={!policyReady}
               value={simTool}
               onChange={(e) => setSimTool(e.target.value)}
               placeholder="run_shell, mouse_click, read_file"
             />
             <Button
+              disabled={!policyReady}
               onClick={async () => {
+                if (!policyReady) return;
                 try {
                   const res = await api.simulatePolicy(simTool, policy);
                   setSimResult(JSON.stringify(res, null, 2));
@@ -447,7 +637,7 @@ export function SecurityView({
             </Button>
           </div>
           <pre className="terminal" style={{ margin: 0, minHeight: 150, whiteSpace: "pre-wrap" }}>
-            {simResult || "// Click Simulate to evaluate decide()"}
+            {policyReady ? simResult || "// Click Simulate to evaluate decide()" : "// Load current policy to enable simulation"}
           </pre>
 
           {history.length > 0 && (
@@ -607,7 +797,7 @@ export function SecurityView({
             <Button variant="ghost" disabled={saving} onClick={() => setReviewOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" disabled={saving} onClick={() => void confirmPublishPolicy()}>
+            <Button variant="primary" disabled={saving || !policyReady} onClick={() => void confirmPublishPolicy()}>
               {saving ? "Publishing..." : `Confirm & Publish v${policyVersion + 1}`}
             </Button>
           </div>
@@ -664,14 +854,17 @@ export function SecurityView({
             </Button>
             <Button
               variant="primary"
-              disabled={importBusy || !importPreview}
+              disabled={importBusy || !importPreview || !policyReady}
               onClick={async () => {
+                if (!policyReady || !importPreview) return;
                 setImportBusy(true);
                 try {
                   const parsed = JSON.parse(importJson) as Record<string, unknown>;
-                  const res = await api.importPolicyBundle(parsed, false);
+                  const res = parsePolicyResponse(await api.importPolicyBundle(parsed, false));
+                  if (res.version < 1) throw new Error("The Control Plane returned an invalid imported policy version.");
+                  applyPolicyResponse(res);
                   setImportOpen(false);
-                  onToast(`Imported signed policy v${String(res.version ?? "")}`);
+                  onToast(`Imported signed policy v${res.version}`);
                   await loadPolicyState();
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : "Import apply failed");

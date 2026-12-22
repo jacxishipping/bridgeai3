@@ -135,7 +135,9 @@ def test_transient_retry_backoff_and_dead_letter_replay(tmp_path):
 
     # Second replay returns 409; pending DLQ list is now empty
     assert client.post(f"/api/tasks/dead-letter/{dlq_id}/replay", headers=_admin()).status_code == 409
-    assert client.get("/api/tasks/dead-letter", headers=_admin()).json()["count"] == 0
+    empty_dlq = client.get("/api/tasks/dead-letter", headers=_admin()).json()
+    assert empty_dlq["items"] == []
+    assert empty_dlq["count"] == 0
 
     # Admin can purge the replayed DLQ entry
     assert client.delete(f"/api/tasks/dead-letter/{dlq_id}", headers=_admin()).status_code == 200

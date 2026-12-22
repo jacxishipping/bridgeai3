@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock, FastForward, Layers, Pause, Play, Plus, Radio, RefreshCw, RotateCcw, Trash2, Zap } from "lucide-react";
 import type { ApiClient } from "../api";
 import type {
@@ -9,7 +9,28 @@ import type {
   ScheduleRecord,
   TriggerRecord,
 } from "../types";
-import { Button, Chip, Modal, StatusBadge, SurfaceCard, Toggle } from "../components/ui";
+import { Button, Chip, Modal, StateBanner, StatusBadge, SurfaceCard, Toggle } from "../components/ui";
+
+type FleetListState = {
+  status: "loading" | "ready" | "error";
+  error: string | null;
+  refreshError: string | null;
+  refreshing: boolean;
+};
+
+const INITIAL_FLEET_LIST_STATE: FleetListState = {
+  status: "loading",
+  error: null,
+  refreshError: null,
+  refreshing: false,
+};
+
+function requireList<T>(value: unknown, label: string): T[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`The Control Plane returned an invalid ${label} list.`);
+  }
+  return value as T[];
+}
 
 export function FleetOpsView({
   api,
@@ -27,6 +48,12 @@ export function FleetOpsView({
 
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [triggers, setTriggers] = useState<TriggerRecord[]>([]);
+  const [scheduleLoad, setScheduleLoad] = useState<FleetListState>(INITIAL_FLEET_LIST_STATE);
+  const [triggerLoad, setTriggerLoad] = useState<FleetListState>(INITIAL_FLEET_LIST_STATE);
+  const schedulesLoadedRef = useRef(false);
+  const triggersLoadedRef = useRef(false);
+  const scheduleRequestRef = useRef(0);
+  const triggerRequestRef = useRef(0);
   const [fleetHealth, setFleetHealth] = useState<FleetHealthSummary | null>(null);
   const [rollouts, setRollouts] = useState<RolloutRecord[]>([]);
   const [rolloutBusyId, setRolloutBusyId] = useState<string | null>(null);
@@ -52,15 +79,65 @@ export function FleetOpsView({
   const [trigThreshold, setTrigThreshold] = useState("90");
   const [trigAction, setTrigAction] = useState("list_processes");
 
+  async function loadSchedules() {
+    const requestId = ++scheduleRequestRef.current;
+    if (schedulesLoadedRef.current) {
+      setScheduleLoad((current) => ({ ...current, refreshing: true }));
+    } else {
+      setScheduleLoad({ status: "loading", error: null, refreshError: null, refreshing: false });
+    }
+
+    try {
+      const value: unknown = await api.listSchedules();
+      const result = requireList<ScheduleRecord>(value, "schedule");
+      if (requestId !== scheduleRequestRef.current) return;
+      schedulesLoadedRef.current = true;
+      setSchedules(result);
+      setScheduleLoad({ status: "ready", error: null, refreshError: null, refreshing: false });
+    } catch (error) {
+      if (requestId !== scheduleRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading schedules.";
+      if (schedulesLoadedRef.current) {
+        setScheduleLoad((current) => ({ ...current, refreshError: message, refreshing: false }));
+      } else {
+        setScheduleLoad({ status: "error", error: message, refreshError: null, refreshing: false });
+      }
+    }
+  }
+
+  async function loadTriggers() {
+    const requestId = ++triggerRequestRef.current;
+    if (triggersLoadedRef.current) {
+      setTriggerLoad((current) => ({ ...current, refreshing: true }));
+    } else {
+      setTriggerLoad({ status: "loading", error: null, refreshError: null, refreshing: false });
+    }
+
+    try {
+      const value: unknown = await api.listTriggers();
+      const result = requireList<TriggerRecord>(value, "trigger");
+      if (requestId !== triggerRequestRef.current) return;
+      triggersLoadedRef.current = true;
+      setTriggers(result);
+      setTriggerLoad({ status: "ready", error: null, refreshError: null, refreshing: false });
+    } catch (error) {
+      if (requestId !== triggerRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "Unknown error while loading triggers.";
+      if (triggersLoadedRef.current) {
+        setTriggerLoad((current) => ({ ...current, refreshError: message, refreshing: false }));
+      } else {
+        setTriggerLoad({ status: "error", error: message, refreshError: null, refreshing: false });
+      }
+    }
+  }
+
   async function loadAll() {
-    const [sc, tr, fh, rl] = await Promise.all([
-      api.listSchedules().catch(() => []),
-      api.listTriggers().catch(() => []),
+    const [, , fh, rl] = await Promise.all([
+      loadSchedules(),
+      loadTriggers(),
       api.getFleetHealth().catch(() => null),
       api.listRollouts().catch(() => ({ rollouts: [], count: 0 })),
     ]);
-    setSchedules(sc);
-    setTriggers(tr);
     setFleetHealth(fh);
     setRollouts(rl.rollouts || []);
   }
@@ -73,7 +150,19 @@ export function FleetOpsView({
   }
 
   useEffect(() => {
+    scheduleRequestRef.current += 1;
+    triggerRequestRef.current += 1;
+    schedulesLoadedRef.current = false;
+    triggersLoadedRef.current = false;
+    setSchedules([]);
+    setTriggers([]);
+    setScheduleLoad(INITIAL_FLEET_LIST_STATE);
+    setTriggerLoad(INITIAL_FLEET_LIST_STATE);
     void loadAll();
+    return () => {
+      scheduleRequestRef.current += 1;
+      triggerRequestRef.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
@@ -421,7 +510,39 @@ export function FleetOpsView({
             </Button>
           </div>
 
-          {schedules.length === 0 ? (
+          {scheduleLoad.status === "loading" && (
+            <div role="status" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading schedules…</span>
+              <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+            </div>
+          )}
+          {scheduleLoad.status === "error" && (
+            <StateBanner
+              kind="offline"
+              title="Couldn't load schedules"
+              detail={scheduleLoad.error ?? "The Control Plane did not return a usable schedule list."}
+              action={<Button size="sm" onClick={() => void loadSchedules()}>Retry</Button>}
+            />
+          )}
+          {scheduleLoad.status === "ready" && scheduleLoad.refreshError && (
+            <StateBanner
+              kind="degraded"
+              title="Couldn't refresh schedules"
+              detail={`Showing the last confirmed schedule list. ${scheduleLoad.refreshError}`}
+              action={
+                <Button size="sm" disabled={scheduleLoad.refreshing} onClick={() => void loadSchedules()}>
+                  {scheduleLoad.refreshing ? "Refreshing…" : "Retry"}
+                </Button>
+              }
+            />
+          )}
+          {scheduleLoad.status === "ready" && scheduleLoad.refreshing && !scheduleLoad.refreshError && (
+            <span role="status" className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              Refreshing schedules…
+            </span>
+          )}
+          {scheduleLoad.status === "ready" && (
+          schedules.length === 0 ? (
             <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
               No recurring schedules configured.
             </div>
@@ -478,6 +599,7 @@ export function FleetOpsView({
                 </div>
               ))}
             </div>
+          )
           )}
         </SurfaceCard>
 
@@ -491,7 +613,39 @@ export function FleetOpsView({
             </Button>
           </div>
 
-          {triggers.length === 0 ? (
+          {triggerLoad.status === "loading" && (
+            <div role="status" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading triggers…</span>
+              <div className="skel" style={{ height: 14, borderRadius: 6 }} />
+            </div>
+          )}
+          {triggerLoad.status === "error" && (
+            <StateBanner
+              kind="offline"
+              title="Couldn't load triggers"
+              detail={triggerLoad.error ?? "The Control Plane did not return a usable trigger list."}
+              action={<Button size="sm" onClick={() => void loadTriggers()}>Retry</Button>}
+            />
+          )}
+          {triggerLoad.status === "ready" && triggerLoad.refreshError && (
+            <StateBanner
+              kind="degraded"
+              title="Couldn't refresh triggers"
+              detail={`Showing the last confirmed trigger list. ${triggerLoad.refreshError}`}
+              action={
+                <Button size="sm" disabled={triggerLoad.refreshing} onClick={() => void loadTriggers()}>
+                  {triggerLoad.refreshing ? "Refreshing…" : "Retry"}
+                </Button>
+              }
+            />
+          )}
+          {triggerLoad.status === "ready" && triggerLoad.refreshing && !triggerLoad.refreshError && (
+            <span role="status" className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              Refreshing triggers…
+            </span>
+          )}
+          {triggerLoad.status === "ready" && (
+          triggers.length === 0 ? (
             <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
               No automated remediation triggers configured.
             </div>
@@ -554,6 +708,7 @@ export function FleetOpsView({
                 </div>
               ))}
             </div>
+          )
           )}
         </SurfaceCard>
       </div>

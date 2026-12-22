@@ -51,6 +51,7 @@ import {
 } from "../nsl1";
 
 type TransportMode = "auto" | "jpeg" | "webrtc" | "screen_relay";
+type DesktopLoadState = "idle" | "loading" | "ready" | "error";
 
 export function DesktopView({
   api,
@@ -71,7 +72,15 @@ export function DesktopView({
   const [frameError, setFrameError] = useState<string>("");
   const [retryCount, setRetryCount] = useState(0);
   const [globalPolicy, setGlobalPolicy] = useState<PolicyState | null>(null);
+  const [globalPolicyLoadState, setGlobalPolicyLoadState] = useState<DesktopLoadState>("loading");
+  const [globalPolicyLoadError, setGlobalPolicyLoadError] = useState("");
   const [deviceCaps, setDeviceCaps] = useState<DeviceDesktopCapabilities | null>(null);
+  const [deviceCapsLoadState, setDeviceCapsLoadState] = useState<DesktopLoadState>("idle");
+  const [deviceCapsLoadError, setDeviceCapsLoadError] = useState("");
+  const [deviceCapsForDeviceId, setDeviceCapsForDeviceId] = useState<string | null>(null);
+  const [monitorLoadState, setMonitorLoadState] = useState<DesktopLoadState>("loading");
+  const [monitorLoadError, setMonitorLoadError] = useState("");
+  const [monitorsForDeviceId, setMonitorsForDeviceId] = useState<string | null>(null);
   const [typeText, setTypeText] = useState("");
   const [hotkey, setHotkey] = useState("ctrl+c");
   const [webrtcStatus, setWebrtcStatus] = useState<string>("idle");
@@ -166,36 +175,100 @@ export function DesktopView({
   const pollTimerRef = useRef<number | null>(null);
   const reconnectGraceRef = useRef<number | null>(null);
   const selectedMonitorRef = useRef(selectedMonitor);
+  const policyRequestRef = useRef(0);
+  const deviceCapsRequestRef = useRef(0);
+  const monitorsRequestRef = useRef(0);
 
   useEffect(() => {
     selectedMonitorRef.current = selectedMonitor;
   }, [selectedMonitor]);
 
-  useEffect(() => {
-    api
-      .getPolicy()
-      .then((res) => setGlobalPolicy(res.policy ?? null))
-      .catch(() => setGlobalPolicy(null));
+  const loadGlobalPolicy = useCallback(async () => {
+    const request = ++policyRequestRef.current;
+    setGlobalPolicyLoadState("loading");
+    setGlobalPolicyLoadError("");
+    setGlobalPolicy(null);
+    try {
+      const result = await api.getPolicy();
+      if (request !== policyRequestRef.current) return;
+      setGlobalPolicy(result.policy ?? null);
+      setGlobalPolicyLoadState("ready");
+    } catch (error) {
+      if (request !== policyRequestRef.current) return;
+      setGlobalPolicy(null);
+      setGlobalPolicyLoadError(error instanceof Error ? error.message : "Policy request failed.");
+      setGlobalPolicyLoadState("error");
+    }
   }, [api]);
+
+  const loadDeviceCapabilities = useCallback(async (targetDeviceId: string) => {
+    const request = ++deviceCapsRequestRef.current;
+    if (!targetDeviceId || targetDeviceId === "local") {
+      setDeviceCaps(null);
+      setDeviceCapsForDeviceId(null);
+      setDeviceCapsLoadError("");
+      setDeviceCapsLoadState("idle");
+      return;
+    }
+    setDeviceCaps(null);
+    setDeviceCapsForDeviceId(targetDeviceId);
+    setDeviceCapsLoadError("");
+    setDeviceCapsLoadState("loading");
+    try {
+      const capabilities = await api.getDeviceDesktopCapabilities(targetDeviceId);
+      if (request !== deviceCapsRequestRef.current) return;
+      if (!capabilities || typeof capabilities.interactive_input_supported !== "boolean") {
+        throw new Error("Desktop capability response was incomplete.");
+      }
+      setDeviceCaps(capabilities);
+      setDeviceCapsLoadState("ready");
+    } catch (error) {
+      if (request !== deviceCapsRequestRef.current) return;
+      setDeviceCaps(null);
+      setDeviceCapsLoadError(error instanceof Error ? error.message : "Capability request failed.");
+      setDeviceCapsLoadState("error");
+    }
+  }, [api]);
+
+  const loadMonitors = useCallback(async (targetDeviceId: string) => {
+    const request = ++monitorsRequestRef.current;
+    setMonitorsForDeviceId(targetDeviceId);
+    setMonitorLoadState("loading");
+    setMonitorLoadError("");
+    setMonitors([]);
+    try {
+      const result = await api.getMonitors(targetDeviceId);
+      if (request !== monitorsRequestRef.current) return;
+      setMonitors(result);
+      setSelectedMonitor(0);
+      setMonitorLoadState("ready");
+    } catch (error) {
+      if (request !== monitorsRequestRef.current) return;
+      setMonitors([]);
+      setMonitorLoadError(error instanceof Error ? error.message : "Display request failed.");
+      setMonitorLoadState("error");
+    }
+  }, [api]);
+
+  const retryAuthorizationCheck = useCallback(() => {
+    if (deviceId === "local") {
+      void loadGlobalPolicy();
+    } else {
+      void loadDeviceCapabilities(deviceId);
+    }
+  }, [deviceId, loadGlobalPolicy, loadDeviceCapabilities]);
+
+  useEffect(() => {
+    void loadGlobalPolicy();
+  }, [loadGlobalPolicy]);
 
   useEffect(() => {
     if (!deviceId || deviceId === "local") {
-      setDeviceCaps(null);
+      void loadDeviceCapabilities(deviceId);
       return;
     }
-    let cancelled = false;
-    api
-      .getDeviceDesktopCapabilities(deviceId)
-      .then((c) => {
-        if (!cancelled) setDeviceCaps(c);
-      })
-      .catch(() => {
-        if (!cancelled) setDeviceCaps(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, deviceId]);
+    void loadDeviceCapabilities(deviceId);
+  }, [deviceId, loadDeviceCapabilities]);
 
   const selectedDevice = useMemo(
     () => devices.find((d) => d.id === deviceId) ?? null,
@@ -205,6 +278,29 @@ export function DesktopView({
   const isOffline = Boolean(
     selectedDevice && (selectedDevice.revoked || selectedDevice.status !== "online"),
   );
+
+  const hasCurrentDeviceCapabilities = Boolean(
+    deviceId !== "local" && deviceCapsForDeviceId === deviceId && deviceCapsLoadState === "ready" && deviceCaps,
+  );
+  const effectiveDesktopEnabled = useMemo<boolean | null>(() => {
+    if (deviceId !== "local") {
+      if (!hasCurrentDeviceCapabilities || !deviceCaps) return null;
+      return Boolean(deviceCaps.interactive_input_supported);
+    }
+    if (globalPolicyLoadState !== "ready") return null;
+    if (selectedDevice?.has_custom_policy && selectedDevice.policy && "desktop_enabled" in selectedDevice.policy) {
+      return Boolean(selectedDevice.policy.desktop_enabled);
+    }
+    if (globalPolicy) {
+      return Boolean(globalPolicy.desktop_enabled);
+    }
+    return true;
+  }, [deviceId, hasCurrentDeviceCapabilities, deviceCaps, globalPolicyLoadState, selectedDevice, globalPolicy]);
+
+  const authorizationCheckFailed = deviceId === "local"
+    ? globalPolicyLoadState === "error"
+    : deviceCapsForDeviceId === deviceId && deviceCapsLoadState === "error";
+  const authorizationCheckPending = !isOffline && effectiveDesktopEnabled === null && !authorizationCheckFailed;
 
   const webrtcAvailable = Boolean(
     deviceCaps?.webrtc_stream_supported ||
@@ -223,22 +319,16 @@ export function DesktopView({
     return "jpeg";
   }, [transport, screenRelayAvailable, webrtcAvailable]);
 
-  const effectiveDesktopEnabled = useMemo(() => {
-    if (deviceCaps) {
-      return Boolean(deviceCaps.interactive_input_supported);
-    }
-    if (selectedDevice?.has_custom_policy && selectedDevice.policy && "desktop_enabled" in selectedDevice.policy) {
-      return Boolean(selectedDevice.policy.desktop_enabled);
-    }
-    if (globalPolicy) {
-      return Boolean(globalPolicy.desktop_enabled);
-    }
-    return true;
-  }, [deviceCaps, selectedDevice, globalPolicy]);
-
   const controlBlockedReason = useMemo(() => {
     if (selectedDevice?.revoked) return "Device is revoked; desktop control is permanently disabled.";
     if (isOffline) return "Selected device is offline. Reconnect the agent before arming interactive control.";
+    if (effectiveDesktopEnabled === null) {
+      if (authorizationCheckFailed) {
+        const error = deviceId === "local" ? globalPolicyLoadError : deviceCapsLoadError;
+        return `Could not verify desktop authorization${error ? `: ${error}` : "."} Interactive control remains locked.`;
+      }
+      return "Checking desktop authorization. Interactive control remains locked until verification completes.";
+    }
     if (deviceCaps && !deviceCaps.interactive_input_supported) {
       return deviceCaps.reason || "Interactive control is not supported on this platform/policy.";
     }
@@ -246,7 +336,7 @@ export function DesktopView({
       return "Interactive desktop automation is disabled by active policy (View-Only enforced).";
     }
     return null;
-  }, [selectedDevice, isOffline, deviceCaps, effectiveDesktopEnabled]);
+  }, [selectedDevice, isOffline, deviceId, deviceCaps, effectiveDesktopEnabled, authorizationCheckFailed, globalPolicyLoadError, deviceCapsLoadError]);
 
   useEffect(() => {
     if (controlBlockedReason && controlArmed) {
@@ -274,22 +364,8 @@ export function DesktopView({
   }, [devices, deviceId]);
 
   useEffect(() => {
-    let cancelled = false;
-    api
-      .getMonitors(deviceId)
-      .then((m) => {
-        if (!cancelled) {
-          setMonitors(m);
-          setSelectedMonitor(0);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setMonitors([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, deviceId]);
+    void loadMonitors(deviceId);
+  }, [deviceId, loadMonitors]);
 
   const stopWebrtc = useCallback(async () => {
     if (pollTimerRef.current) {
@@ -910,7 +986,9 @@ export function DesktopView({
 
   async function dispatchClick(nx: number, ny: number, button: "left" | "right") {
     if (!controlArmed || controlBlockedReason) return;
-    const activeMon = monitors[selectedMonitor];
+    const activeMon = monitorsForDeviceId === deviceId && monitorLoadState === "ready"
+      ? monitors[selectedMonitor]
+      : undefined;
     if (activeTransport === "screen_relay" && relayWsRef.current?.readyState === WebSocket.OPEN) {
       const seq = relaySeqRef.current++;
       relayWsRef.current.send(encodeNsl1Click(nx, ny, button, seq));
@@ -1039,7 +1117,9 @@ export function DesktopView({
     }
   }
 
-  const activeMonitor = monitors[selectedMonitor] ?? null;
+  const currentMonitorLoadState = monitorsForDeviceId === deviceId ? monitorLoadState : "loading";
+  const currentMonitors = currentMonitorLoadState === "ready" ? monitors : [];
+  const activeMonitor = currentMonitors[selectedMonitor] ?? null;
 
   const refreshA11ySnapshot = useCallback(async () => {
     if (isOffline) return;
@@ -1275,13 +1355,13 @@ export function DesktopView({
         />
       )}
 
-      {selectedDevice && controlBlockedReason && (
+      {selectedDevice && controlBlockedReason && !authorizationCheckPending && (
         <SessionStatePanel
           phase={isOffline ? "unreachable" : "denied"}
           reason={controlBlockedReason}
-          policyRule={effectiveDesktopEnabled ? undefined : "desktop_enabled"}
+          policyRule={effectiveDesktopEnabled === false ? "desktop_enabled" : undefined}
           deviceName={selectedDevice.name}
-          onRetry={() => onToast("Pick another device, or enable live desktop in Security & Policy")}
+          onRetry={authorizationCheckFailed ? retryAuthorizationCheck : () => onToast("Pick another device, or enable live desktop in Security & Policy")}
           onReconnect={() => onToast("Waiting for the agent on this device to come back online")}
         />
       )}
@@ -1336,9 +1416,20 @@ export function DesktopView({
 
       {controlBlockedReason && (
         <StateBanner
-          kind={isOffline ? "offline" : "denied"}
-          title={isOffline ? "Target workstation offline" : "Interactive control restricted by policy"}
+          kind={isOffline ? "offline" : authorizationCheckFailed || authorizationCheckPending ? "degraded" : "denied"}
+          title={
+            isOffline
+              ? "Target workstation offline"
+              : authorizationCheckPending
+                ? "Checking desktop authorization"
+                : authorizationCheckFailed
+                  ? "Authorization check failed"
+                  : "Interactive control restricted by policy"
+          }
           detail={controlBlockedReason}
+          action={authorizationCheckFailed ? (
+            <Button size="sm" onClick={retryAuthorizationCheck}>Retry authorization check</Button>
+          ) : undefined}
         />
       )}
 
@@ -1399,7 +1490,7 @@ export function DesktopView({
             </select>
           </div>
 
-          {monitors.length > 0 ? (
+          {currentMonitorLoadState === "ready" && currentMonitors.length > 0 ? (
             <select
               aria-label="Target monitor"
               className="field mono desktop-toolbar-select"
@@ -1430,15 +1521,24 @@ export function DesktopView({
                 }
               }}
             >
-              {monitors.map((m) => (
+              {currentMonitors.map((m) => (
                 <option key={m.index} value={m.index}>
                   Display {m.index}: {m.name} ({m.width}×{m.height})
                 </option>
               ))}
             </select>
+          ) : currentMonitorLoadState === "loading" ? (
+            <span role="status" className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              Loading display metadata…
+            </span>
+          ) : currentMonitorLoadState === "error" ? (
+            <span role="alert" className="mono" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)" }}>
+              Display metadata failed{monitorLoadError ? `: ${monitorLoadError}` : "."}
+              <Button size="sm" variant="ghost" onClick={() => void loadMonitors(deviceId)}>Retry</Button>
+            </span>
           ) : (
-            <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Display metadata unavailable
+            <span role="status" className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              No display metadata reported
             </span>
           )}
 

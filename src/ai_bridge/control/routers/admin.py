@@ -285,6 +285,7 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
         active_refresh = 0
         total_tokens = 0
         last_token_at = None
+        oauth_registry_available = True
         db_path = os.environ.get("AI_BRIDGE_OAUTH_DB", "/etc/ai-bridge-oauth/oauth.db")
         try:
             odb = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -312,13 +313,14 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
                     last_token_at = row["created_at"]
             odb.close()
         except Exception:
-            pass
+            oauth_registry_available = False
         mcp_host = os.environ.get("AI_BRIDGE_MCP_HOST", "127.0.0.1")
         oauth_host = os.environ.get("AI_BRIDGE_OAUTH_HOST", "127.0.0.1")
         return {
             "mcp": {"up": tcp_up(mcp_host, 8001), "port": 8001},
             "oauth_gateway": {"up": tcp_up(oauth_host, 8002), "port": 8002},
             "chatgpt": {
+                "registry_available": oauth_registry_available,
                 "clients": clients,
                 "active_access_tokens": active_access,
                 "active_refresh_tokens": active_refresh,
@@ -636,9 +638,10 @@ def create_admin_router(ctx: ControlContext) -> APIRouter:
     @router.get("/api/mcp/tool-policies")
     def get_mcp_tool_policies_route(x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
         require_role("viewer", x_admin_token, x_session_token)
-        from ai_bridge.control.mcp_oauth import get_mcp_tool_policies
+        from ai_bridge.control.mcp_oauth import get_mcp_tool_policies_with_status
 
-        return {"ok": True, "policies": get_mcp_tool_policies(conn)}
+        policies, store_available = get_mcp_tool_policies_with_status(conn)
+        return {"ok": True, "policies": policies, "store_available": store_available}
 
     @router.put("/api/mcp/tool-policies")
     def update_mcp_tool_policies_route(body: dict, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):

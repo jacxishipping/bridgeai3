@@ -567,21 +567,30 @@ def ensure_valid_mcp_token(conn: Any, srv: dict[str, Any]) -> dict[str, Any]:
 VALID_MCP_TOOL_POLICIES = {"allow", "require_approval", "deny"}
 
 
-def get_mcp_tool_policies(conn: Any) -> dict[str, str]:
-    """Load per-tool MCP guardrail policies from settings."""
+def get_mcp_tool_policies_with_status(conn: Any) -> tuple[dict[str, str], bool]:
+    """Load MCP tool policies and report whether the settings read succeeded."""
     try:
         row = conn.execute("SELECT value FROM settings WHERE key='mcp_tool_policies'").fetchone()
-        if row and row["value"]:
-            parsed = json.loads(row["value"])
-            if isinstance(parsed, dict):
-                return {
-                    str(k): str(v)
-                    for k, v in parsed.items()
-                    if str(v) in VALID_MCP_TOOL_POLICIES
-                }
+        if not row or not row["value"]:
+            return {}, True
+        parsed = json.loads(row["value"])
+        if not isinstance(parsed, dict):
+            return {}, False
+        return (
+            {
+                str(k): str(v)
+                for k, v in parsed.items()
+                if str(v) in VALID_MCP_TOOL_POLICIES
+            },
+            True,
+        )
     except Exception:
-        pass
-    return {}
+        return {}, False
+
+
+def get_mcp_tool_policies(conn: Any) -> dict[str, str]:
+    """Load per-tool MCP guardrail policies, defaulting to no overrides on read failure."""
+    return get_mcp_tool_policies_with_status(conn)[0]
 
 
 def save_mcp_tool_policies(conn: Any, policies: dict[str, str]) -> dict[str, str]:
@@ -642,4 +651,3 @@ def enforce_mcp_tool_policy(
             "error": f"MCP tool '{orig_tool}' on '{srv_name}' requires human approval (approval_id={appr_id}).",
         }
     return {"allowed": True, "decision": "allow"}
-

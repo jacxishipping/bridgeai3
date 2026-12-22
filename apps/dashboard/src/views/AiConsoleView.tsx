@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bot, KeyRound, RefreshCw, Send } from "lucide-react";
 import type { ApiClient } from "../api";
-import { Button, Chip, SurfaceCard, Toggle } from "../components/ui";
+import { Button, Chip, StateBanner, SurfaceCard, Toggle } from "../components/ui";
 
 type AiSettings = {
   provider: string;
@@ -23,6 +23,8 @@ type ChatTurn = { role: "user" | "assistant"; content: string };
  */
 export function AiConsoleView({ api, onToast }: { api: ApiClient; onToast: (msg: string) => void }) {
   const [settings, setSettings] = useState<AiSettings | null>(null);
+  const [settingsLoadState, setSettingsLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [settingsLoadError, setSettingsLoadError] = useState("");
   const [provider, setProvider] = useState("openai");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -43,12 +45,16 @@ export function AiConsoleView({ api, onToast }: { api: ApiClient; onToast: (msg:
   }, []);
 
   const load = useCallback(async () => {
+    setSettingsLoadState("loading");
+    setSettingsLoadError("");
     try {
       apply(await api.getAiSettings());
+      setSettingsLoadState("ready");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not load AI settings");
+      setSettingsLoadError(err instanceof Error ? err.message : "Could not load AI settings");
+      setSettingsLoadState("error");
     }
-  }, [api, apply, onToast]);
+  }, [api, apply]);
 
   useEffect(() => {
     void load();
@@ -120,10 +126,36 @@ export function AiConsoleView({ api, onToast }: { api: ApiClient; onToast: (msg:
           <h2 style={{ fontSize: 14, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
             <KeyRound size={15} /> Provider
           </h2>
+          {settingsLoadState === "error" && (
+            <StateBanner
+              kind="degraded"
+              title="Provider settings unavailable"
+              detail={settingsLoadError}
+              action={
+                <Button size="sm" onClick={() => void load()}>
+                  Retry
+                </Button>
+              }
+            />
+          )}
           {settings === null ? (
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading…</span>
+            settingsLoadState === "loading" ? (
+              <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading provider settings…</span>
+            ) : (
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Settings are unavailable until they load successfully.</span>
+            )
           ) : (
             <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
+              {settingsLoadState === "loading" && (
+                <span role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>Refreshing provider settings…</span>
+              )}
+              {!settings.is_connected && (
+                <StateBanner
+                  kind="empty"
+                  title="Active provider setup needed"
+                  detail={`No credentials or connection details are configured for ${settings.provider}. Add a provider key or switch to a configured provider, then save.`}
+                />
+              )}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {PROVIDERS.map((p) => (
                   <Chip key={p} active={settings.keys_configured[p]} title={settings.masked_keys[p] || "not configured"}>
@@ -164,13 +196,13 @@ export function AiConsoleView({ api, onToast }: { api: ApiClient; onToast: (msg:
               )}
               <Toggle checked={testConnection} onChange={setTestConnection} label="Test the connection before saving" />
               <div style={{ display: "flex", gap: 8 }}>
-                <Button size="sm" variant="primary" disabled={saving} onClick={() => void save()}>
+                <Button size="sm" variant="primary" disabled={saving || settingsLoadState === "loading"} onClick={() => void save()}>
                   {saving ? "Saving…" : "Save"}
                 </Button>
-                <Button size="sm" variant="ghost" disabled={saving} onClick={() => void load()}>
-                  <RefreshCw size={13} /> Reload
+                <Button size="sm" variant="ghost" disabled={saving || settingsLoadState === "loading"} onClick={() => void load()}>
+                  <RefreshCw size={13} /> {settingsLoadState === "loading" ? "Reloading…" : "Reload"}
                 </Button>
-                <Button size="sm" variant="danger" disabled={saving} onClick={() => void clear()}>
+                <Button size="sm" variant="danger" disabled={saving || settingsLoadState === "loading"} onClick={() => void clear()}>
                   Clear key
                 </Button>
               </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, Bookmark, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from "lucide-react";
 import type { ApiClient } from "../api";
 import type {
@@ -105,6 +105,9 @@ export function FleetView({
   // Drawer Inspector State
   const [drawerTab, setDrawerTab] = useState<"overview" | "processes" | "policy" | "tags">("overview");
   const [overview, setOverview] = useState<DeviceOverview | null>(null);
+  const [overviewLoadState, setOverviewLoadState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [overviewLoadError, setOverviewLoadError] = useState("");
+  const overviewRequestRef = useRef(0);
   const [deviceIntel, setDeviceIntel] = useState<DeviceIntelligenceProfile | null>(null);
   const [intelActionBusy, setIntelActionBusy] = useState<string | null>(null);
   const [globalPolicy, setGlobalPolicy] = useState<PolicyState | null>(null);
@@ -207,6 +210,7 @@ export function FleetView({
   }
 
   async function openInspector(dev: DeviceRecord, keepTab = false) {
+    const requestId = ++overviewRequestRef.current;
     onSelectDevice(dev);
     if (!keepTab) setDrawerTab("overview");
     setLocalGroup(dev.group || "");
@@ -214,14 +218,37 @@ export function FleetView({
     setLocalTags(dev.tags ?? []);
     applyPolicyToForm(dev.policy, dev.effective_policy, globalPolicy, Boolean(dev.has_custom_policy));
     setOverview(null);
+    setOverviewLoadState("loading");
+    setOverviewLoadError("");
     setDeviceIntel(null);
+    const overviewPromise = api.getDeviceOverview(dev.id)
+      .then((value) => {
+        if (requestId === overviewRequestRef.current) {
+          if (value) {
+            setOverview(value);
+            setOverviewLoadState("ready");
+          } else {
+            setOverviewLoadError("Device overview returned no data.");
+            setOverviewLoadState("error");
+          }
+        }
+        return value;
+      })
+      .catch((error: unknown) => {
+        if (requestId === overviewRequestRef.current) {
+          setOverview(null);
+          setOverviewLoadError(error instanceof Error ? error.message : "Failed to load device overview.");
+          setOverviewLoadState("error");
+        }
+        return null;
+      });
     const [ov, gp, intel] = await Promise.all([
-      api.getDeviceOverview(dev.id).catch(() => null),
+      overviewPromise,
       api.getPolicy().catch(() => null),
       api.getDeviceIntelligence(dev.id).catch(() => null),
     ]);
+    if (requestId !== overviewRequestRef.current) return;
     if (ov) {
-      setOverview(ov);
       if (ov.device) {
         onSelectDevice({ ...dev, ...ov.device });
       }
@@ -238,6 +265,11 @@ export function FleetView({
       resolvedGlobal,
       Boolean(resolvedDev.has_custom_policy),
     );
+  }
+
+  function closeInspector() {
+    overviewRequestRef.current += 1;
+    onSelectDevice(null);
   }
 
   function handleSaveCurrentFilter() {
@@ -371,7 +403,7 @@ export function FleetView({
     try {
       await api.revokeDevice(deviceId);
       onToast(`Device ${deviceId} revoked`);
-      onSelectDevice(null);
+      closeInspector();
       await onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Revoke failed");
@@ -970,7 +1002,7 @@ export function FleetView({
         open={Boolean(selectedDevice)}
         title={selectedDevice ? `Device · ${selectedDevice.name}` : "Node inspector"}
         subtitle={selectedDevice ? `${selectedDevice.id} · ${selectedDevice.os || "Unknown OS"}` : undefined}
-        onClose={() => onSelectDevice(null)}
+        onClose={closeInspector}
         footer={
           selectedDevice && (
             <>
@@ -981,7 +1013,7 @@ export function FleetView({
               >
                 <ShieldAlert size={13} /> Revoke Node
               </Button>
-              <Button variant="primary" onClick={() => onSelectDevice(null)}>
+              <Button variant="primary" onClick={closeInspector}>
                 Done
               </Button>
             </>
@@ -1000,6 +1032,24 @@ export function FleetView({
                 { id: "tags", label: "Group & Tags" },
               ]}
             />
+
+            {overviewLoadState === "loading" && (
+              <div role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                Loading device telemetry and system details…
+              </div>
+            )}
+            {overviewLoadState === "error" && (
+              <StateBanner
+                kind="degraded"
+                title="Device overview unavailable"
+                detail={`${overviewLoadError} Telemetry and system details could not be loaded.`}
+                action={
+                  <Button size="sm" onClick={() => void openInspector(selectedDevice, true)}>
+                    Retry overview
+                  </Button>
+                }
+              />
+            )}
 
             {drawerTab === "overview" && (
               <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1022,9 +1072,17 @@ export function FleetView({
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
                     <span style={{ color: "var(--text-muted)" }}>CPU / Memory</span>
                     <span className="mono">
-                      {overview?.resource_usage?.cpu_percent !== undefined && overview.resource_usage.cpu_percent !== null
+                      {overviewLoadState === "loading"
+                        ? "Loading telemetry…"
+                        : overviewLoadState === "error"
+                          ? "Telemetry unavailable"
+                          : overviewLoadState === "idle"
+                            ? "Overview not loaded"
+                            : overview?.resource_usage?.cpu_percent !== undefined && overview.resource_usage.cpu_percent !== null
                         ? `${overview.resource_usage.cpu_percent}% CPU / ${overview.resource_usage.memory_percent ?? "—"}% RAM`
-                        : "Dispatch telemetry refresh"}
+                        : overview?.resource_usage?.updated_at != null
+                          ? "CPU / memory not included in the latest report"
+                          : "No resource telemetry reported yet"}
                     </span>
                   </div>
                 </SurfaceCard>
@@ -1103,20 +1161,28 @@ export function FleetView({
 
             {drawerTab === "processes" && (
               <div className="anim-enter" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Reported System Info &amp; Processes ({overview?.processes?.length ?? 0}):
-                </div>
-                <pre className="terminal" style={{ margin: 0, maxHeight: 360, whiteSpace: "pre-wrap" }}>
-                  {JSON.stringify(
-                    {
-                      system_info: overview?.system_info ?? {},
-                      processes: (overview?.processes ?? []).slice(0, 15),
-                      network: overview?.network ?? null,
-                    },
-                    null,
-                    2,
-                  )}
-                </pre>
+                {overviewLoadState === "ready" && overview ? (
+                  <>
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                      Reported System Info &amp; Processes ({overview.processes?.length ?? 0}):
+                    </div>
+                    <pre className="terminal" style={{ margin: 0, maxHeight: 360, whiteSpace: "pre-wrap" }}>
+                      {JSON.stringify(
+                        {
+                          system_info: overview.system_info ?? {},
+                          processes: (overview.processes ?? []).slice(0, 15),
+                          network: overview.network ?? null,
+                        },
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </>
+                ) : overviewLoadState === "idle" ? (
+                  <div role="status" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    Device overview has not been loaded yet.
+                  </div>
+                ) : null}
               </div>
             )}
 
