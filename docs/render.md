@@ -75,8 +75,8 @@ See `docs/MCP_CHATBOT_SETUP.md` for Claude / ChatGPT / Gemini / Grok / Cursor co
   instead, replace that env binding in the Render dashboard with your
   URL (`postgres://…` / `postgresql://…`, include `?sslmode=require`
   when required). Numbered app migrations in `control_plane_migrations/` run
-  on startup; root `migrations/` is the PostgreSQL export used by Amplify. Without
-  `DATABASE_URL`, SQLite on the service disk is used and resets on redeploy.
+  on startup. Without `DATABASE_URL`, SQLite on the service disk is used and
+  resets on redeploy.
 - Do NOT put `AI_BRIDGE_ADMIN_TOKEN` in git. It remains `sync: false`.
 - The control plane on Render is public by URL: anyone who guesses the
   URL still needs the admin token or a user login, and device tokens
