@@ -1,14 +1,45 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Pull request runs are replaced by a newer push; main keeps every run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  lint:
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-lint-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
       - run: ruff check .
+
+  test-shard:
+    # The Python suite split into 4 shards that run side by side. Every
+    # tests/**/test_*.py file runs in exactly one shard (balanced by recorded
+    # times when GROUNDBOX_API_KEY is set, evenly by count otherwise).
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-test-shard-ubuntu-2604' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
       # R-P1-53: the Python suite must actually run in CI and its results
       # must be published. pytest writes a JUnit report and a full log;
       # both are uploaded as artifacts on every run (pass or fail), so a
@@ -16,24 +47,35 @@ jobs:
       # keeps the log visible in the console too (GitHub's bash runs with
       # pipefail, so a pytest failure still fails the step).
       - name: Run Python test suite
+        env:
+          GROUNDBOX_API_KEY: ${{ secrets.GROUNDBOX_API_KEY }}
         run: |
           mkdir -p .run
-          pytest -v --junitxml=.run/pytest-junit.xml 2>&1 | tee .run/pytest.log
+          pytest -v --junitxml=.run/pytest-junit.xml $(npx --yes @groundbox/cli tests split --shard ${{ matrix.shard }}/4 'tests/**/test_*.py') 2>&1 | tee .run/pytest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pytest-results
+          name: pytest-results-${{ matrix.shard }}
           path: |
             .run/pytest.log
             .run/pytest-junit.xml
           retention-days: 30
+
+  test:
+    # Gate that keeps the old required-check name.
+    name: test
+    if: ${{ !cancelled() }}
+    needs: [lint, test-shard]
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-test-ubuntu-2604' || 'ubuntu-latest' }}
+    steps:
+      - run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}" = true
 
   postgres-boot:
     # Gate 16 (Wave 6): the plane must boot on PostgreSQL and the
     # migrations must produce the same schema there as on SQLite.
     # Runs on every push; the postgres:18 service is the only PG server
     # the repo can reach (no local Postgres exists in the dev VM).
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-postgres-boot-ubuntu-2604' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:18
@@ -50,7 +92,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]" "psycopg[binary]"
       - name: Install PostgreSQL server & client tools for restore + PITR drill
         run: |
@@ -82,7 +127,7 @@ jobs:
     # with the standard library only — no package install, so this job
     # stays green/red even when the full dependency install is broken.
     name: Deployment config checks (stdlib only)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-deployment-config-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -99,11 +144,14 @@ jobs:
           retention-days: 30
 
   macos-agent:
-    runs-on: macos-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-macos' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
       - name: macOS agent import + desktop status honesty
         run: |
@@ -123,11 +171,14 @@ jobs:
           retention-days: 30
 
   windows-native-webrtc:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install Python package (dev + webrtc/aiortc for plane peer harness)
         run: pip install -e ".[dev,webrtc]"
       # NOTE: -DCMAKE_POLICY_VERSION_MINIMUM=3.5 must NOT be passed here.
@@ -167,7 +218,7 @@ jobs:
           retention-days: 14
 
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-dashboard-ubuntu-2604' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: apps/dashboard
@@ -182,7 +233,7 @@ jobs:
       - run: npm run build
 
   windows-client:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -199,32 +250,69 @@ jobs:
       - name: Run C# Windows client unit tests
         run: dotnet run --project apps/windows-client.Tests/AIBridgeClient.Tests.csproj -c Release
 
-  windows-python-e2e:
-    runs-on: windows-latest
+  windows-python-shard:
+    # The Windows Python suite split into 5 shards that run side by side.
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - name: Run Python test suite on Windows
+        shell: bash
+        env:
+          GROUNDBOX_API_KEY: ${{ secrets.GROUNDBOX_API_KEY }}
+        run: |
+          mkdir -p .run
+          pytest -q --junitxml=.run/pytest-windows-junit-${{ matrix.shard }}.xml $(npx --yes @groundbox/cli tests split --shard ${{ matrix.shard }}/5 'tests/**/test_*.py')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-pytest-evidence-${{ matrix.shard }}
+          path: .run/pytest-windows-junit-${{ matrix.shard }}.xml
+          retention-days: 30
+
+  windows-lint-installer-e2e:
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev]"
       - run: ruff check .
-      - name: Run Python test suite on Windows
-        shell: pwsh
+      - name: Release 1 Windows installer & agent E2E
         run: |
           New-Item -ItemType Directory -Force -Path .run | Out-Null
-          pytest -q --junitxml=.run/pytest-windows-junit.xml
-      - name: Release 1 Windows installer & agent E2E
-        run: python scripts/windows_installer_e2e.py --out .run/windows_installer_e2e_evidence.json
+          python scripts/windows_installer_e2e.py --out .run/windows_installer_e2e_evidence.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-e2e-evidence
-          path: |
-            .run/windows_installer_e2e_evidence.json
-            .run/pytest-windows-junit.xml
+          path: .run/windows_installer_e2e_evidence.json
           retention-days: 30
 
+  windows-python-e2e:
+    # Gate that keeps the old required-check name.
+    name: windows-python-e2e
+    if: ${{ !cancelled() }}
+    needs: [windows-python-shard, windows-lint-installer-e2e]
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-windows-python-e2e-ubuntu-2604' || 'ubuntu-latest' }}
+    steps:
+      - run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}" = true
+
   release-1-staging-and-webrtc-gate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-release-1-staging-and-webrtc-gate-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -266,7 +354,7 @@ jobs:
 
   screen-relay-webcodecs-e2e:
     name: Screen Relay Native Engine + Xvfb + Chromium WebCodecs E2E
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-screen-relay-webcodecs-e2e-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Checkout vercel-labs/screen-relay
@@ -303,7 +391,7 @@ jobs:
 
   security-and-supply-chain:
     name: Security, SBOM & Supply-Chain Gate (Release 2)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-security-and-supply-chain-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -354,9 +442,17 @@ jobs:
         run: |
           python scripts/generate_sbom.py --out .run/sbom.cdx.json
           python scripts/assemble_release_evidence.py --out-dir .run/release-evidence --evidence-dir .run
+      - uses: docker/setup-buildx-action@v3
       - name: Validate production Dockerfile build
-        run: |
-          docker build -f deployment/docker/Dockerfile.prod -t ai-bridge:ci-check .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deployment/docker/Dockerfile.prod
+          tags: ai-bridge:ci-check
+          load: true
+          push: false
+          cache-from: type=gha,scope=ai-bridge-prod
+          cache-to: type=gha,mode=max,scope=ai-bridge-prod
       - uses: actions/upload-artifact@v4
         if: always()
         with:
