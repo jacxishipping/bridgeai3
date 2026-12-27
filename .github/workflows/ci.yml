@@ -2,7 +2,7 @@ name: CI
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-test-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +33,7 @@ jobs:
     # migrations must produce the same schema there as on SQLite.
     # Runs on every push; the postgres:18 service is the only PG server
     # the repo can reach (no local Postgres exists in the dev VM).
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-postgres-boot-ubuntu-2604' || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:18
@@ -82,7 +82,7 @@ jobs:
     # with the standard library only — no package install, so this job
     # stays green/red even when the full dependency install is broken.
     name: Deployment config checks (stdlib only)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-deployment-config-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -99,7 +99,7 @@ jobs:
           retention-days: 30
 
   macos-agent:
-    runs-on: macos-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-macos' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -123,7 +123,7 @@ jobs:
           retention-days: 30
 
   windows-native-webrtc:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -167,7 +167,7 @@ jobs:
           retention-days: 14
 
   dashboard:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-dashboard-ubuntu-2604' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: apps/dashboard
@@ -182,7 +182,7 @@ jobs:
       - run: npm run build
 
   windows-client:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -200,7 +200,7 @@ jobs:
         run: dotnet run --project apps/windows-client.Tests/AIBridgeClient.Tests.csproj -c Release
 
   windows-python-e2e:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -224,7 +224,7 @@ jobs:
           retention-days: 30
 
   release-1-staging-and-webrtc-gate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-release-1-staging-and-webrtc-gate-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -266,7 +266,7 @@ jobs:
 
   screen-relay-webcodecs-e2e:
     name: Screen Relay Native Engine + Xvfb + Chromium WebCodecs E2E
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-screen-relay-webcodecs-e2e-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Checkout vercel-labs/screen-relay
@@ -303,7 +303,7 @@ jobs:
 
   security-and-supply-chain:
     name: Security, SBOM & Supply-Chain Gate (Release 2)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-auto-security-and-supply-chain-ubuntu-2604' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
