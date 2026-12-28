@@ -9,11 +9,13 @@ public sealed record AgentTimelineEntry(
     string Id,
     string Timestamp,
     string ToolName,
-    string Kind, // "file" | "ui"
+    string Kind, // "file" | "ui" | "process" | "package" | "settings"
     string Summary,
     string? TargetPath = null,
     bool FileExistedBefore = false,
-    string? PreviousFileContent = null);
+    string? PreviousFileContent = null,
+    int? ProcessId = null,
+    string? RollbackInstruction = null);
 
 /// <summary>
 /// Records an in-memory action timeline for AI Agent mutations (file edits &amp; desktop UI actions)
@@ -62,6 +64,28 @@ public static class AgentActionTimelineService
             "ui",
             summary);
         AddEntry(entry);
+    }
+
+    public static void RecordProcessLaunch(string toolName, int processId, string app)
+    {
+        AddEntry(new AgentTimelineEntry(
+            Guid.NewGuid().ToString("N")[..8],
+            DateTimeOffset.Now.ToString("HH:mm:ss"),
+            toolName,
+            "process",
+            $"Launched {app} (PID {processId})",
+            ProcessId: processId));
+    }
+
+    public static void RecordPackageInstall(string packageId, string rollbackInstruction)
+    {
+        AddEntry(new AgentTimelineEntry(
+            Guid.NewGuid().ToString("N")[..8],
+            DateTimeOffset.Now.ToString("HH:mm:ss"),
+            "install_package",
+            "package",
+            $"Installed package {packageId}",
+            RollbackInstruction: rollbackInstruction));
     }
 
     private static void AddEntry(AgentTimelineEntry entry)
@@ -125,6 +149,23 @@ public static class AgentActionTimelineService
             {
                 return (false, $"Failed to restore '{top.TargetPath}': {ex.Message}");
             }
+        }
+        if (top.Kind == "process" && top.ProcessId.HasValue)
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetProcessById(top.ProcessId.Value);
+                process.CloseMainWindow();
+                return (true, $"Requested clean shutdown of {process.ProcessName} (PID {top.ProcessId}).");
+            }
+            catch (ArgumentException)
+            {
+                return (true, $"Process {top.ProcessId} was already closed.");
+            }
+        }
+        if (top.Kind == "package")
+        {
+            return (false, $"Package rollback requires explicit user approval. Run: {top.RollbackInstruction}");
         }
 
         // UI action undo -> send Ctrl+Z to the active window

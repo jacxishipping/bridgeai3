@@ -76,6 +76,7 @@ public partial class MainWindow : Window
 
     private readonly DispatcherTimer _monitorTimer;
     private readonly DispatcherTimer _pillarSyncTimer;
+    private readonly DispatcherTimer _agentScheduleTimer;
     private readonly ObservableCollection<DeviceMemoryEpisodeItem> _cloudMemoryEpisodes = new();
     private readonly ObservableCollection<HandoffTaskStepRow> _handoffDagRows = new();
     private readonly ObservableCollection<HandoffBlackboardRow> _handoffBlackboardRows = new();
@@ -194,6 +195,9 @@ public partial class MainWindow : Window
 
         _pillarSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         _pillarSyncTimer.Tick += (_, _) => _ = RefreshPillarIntegrationsAsync();
+        _agentScheduleTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _agentScheduleTimer.Tick += async (_, _) => await RunDueScheduledAgentTasksAsync();
+        _agentScheduleTimer.Start();
 
         if (HandoffDagGrid is not null)
         {
@@ -888,6 +892,7 @@ public partial class MainWindow : Window
         PersistWindowBounds();
         _monitorTimer.Stop();
         _pillarSyncTimer.Stop();
+        _agentScheduleTimer.Stop();
         await _client.StopAsync();
         _client.Dispose();
         try
@@ -3267,6 +3272,38 @@ public partial class MainWindow : Window
         OpenDrawer("Agent Action Timeline", $"{items.Count} recorded step(s)", body);
     }
 
+    private void OnAgManageSkillsClick(object sender, RoutedEventArgs e)
+    {
+        var skills = AgentSkillService.Load();
+        OpenDrawer(
+            "Local Agent Skills",
+            $"{skills.Count(s => s.Enabled)} active · {skills.Count} installed",
+            skills.Count == 0
+                ? "No skills installed.\n\nUse Agent Settings → Install Last Prompt as Agent Skill, or ask the agent to use install_agent_skill."
+                : string.Join("\n\n", skills.Select(s =>
+                    $"{(s.Enabled ? "ACTIVE" : "DISABLED")} · {s.Name}\nID: {s.Id}\n{s.Description}\nRequired tools: {string.Join(", ", s.RequiredTools)}")));
+    }
+
+    private void OnAgManageSchedulesClick(object sender, RoutedEventArgs e)
+    {
+        var tasks = AgentScheduleService.Load();
+        OpenDrawer(
+            "Approved Agent Schedules",
+            $"{tasks.Count(t => t.Approved)} approved · {tasks.Count} saved",
+            tasks.Count == 0
+                ? "No scheduled tasks saved. Schedules are user-approved and run only while the Windows app is active."
+                : string.Join("\n\n", tasks.Select(t =>
+                    $"{(t.Approved ? "APPROVED" : "PENDING")} · {t.Name}\nEvery {t.IntervalMinutes} min · next {t.NextRunUtc:yyyy-MM-dd HH:mm}\n{t.LastResult}")));
+    }
+
+    private void OnAgToggleSandboxClick(object sender, RoutedEventArgs e)
+    {
+        AgentWorkflowSandboxService.DryRun = !AgentWorkflowSandboxService.DryRun;
+        AppendLog(AgentWorkflowSandboxService.DryRun ? "warn" : "info",
+            $"Agent dry-run sandbox {(AgentWorkflowSandboxService.DryRun ? "enabled" : "disabled")}.");
+        ShowToast($"Agent sandbox {(AgentWorkflowSandboxService.DryRun ? "enabled" : "disabled")}");
+    }
+
     private void OnAgShowMemoryClick(object sender, RoutedEventArgs e)
     {
         var mem = AgentMemoryService.Load();
@@ -3788,6 +3825,31 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(attachedFileCtx))
         {
             prompt = $"{prompt}\n\n{attachedFileCtx}";
+        }
+
+        private async Task RunDueScheduledAgentTasksAsync()
+        {
+            if (_isChatBusy) return;
+            foreach (var task in AgentScheduleService.Due(DateTimeOffset.UtcNow))
+            {
+                AppendLog("info", $"Starting approved scheduled agent task '{task.Name}'.");
+                var previousMessageCount = _activeThread.Messages.Count;
+                try
+                {
+                    await SendAgentPromptAsync(task.Prompt);
+                    AgentScheduleService.Complete(task.Id, true, "Completed by local agent.");
+                    if (_config.NotificationsEnabled)
+                        _trayIcon?.ShowBalloonTip(2500, "AI Bridge scheduled task", $"{task.Name} completed.", ToolTipIcon.Info);
+                }
+                catch (Exception ex)
+                {
+                    AgentScheduleService.Complete(task.Id, false, ex.Message);
+                    AppendLog("err", $"Scheduled task '{task.Name}' failed: {ex.Message}");
+                    if (_config.NotificationsEnabled)
+                        _trayIcon?.ShowBalloonTip(3500, "AI Bridge scheduled task", $"{task.Name} failed.", ToolTipIcon.Warning);
+                }
+                if (_activeThread.Messages.Count == previousMessageCount) break;
+            }
         }
 
         AgentChatMessage? liveProgressMsg = null;

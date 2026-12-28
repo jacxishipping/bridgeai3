@@ -99,9 +99,18 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         new("list_agent_skills", "skills", false, "List installed agent skills and activation status.", new { type = "object", properties = new { } }),
         new("install_agent_skill", "skills", true, "Install or update a local reusable skill containing instructions and required tools. Requires local approval.", new { type = "object", properties = new { name = new { type = "string" }, description = new { type = "string" }, instructions = new { type = "string" }, required_tools = new { type = "array", items = new { type = "string" } } }, required = new[] { "name", "instructions" } }),
         new("set_agent_skill_enabled", "skills", true, "Enable or disable an installed local skill.", new { type = "object", properties = new { id = new { type = "string" }, enabled = new { type = "boolean" } }, required = new[] { "id", "enabled" } }),
+        new("update_agent_skill", "skills", true, "Edit an installed skill's name, description, and instructions.", new { type = "object", properties = new { id = new { type = "string" }, name = new { type = "string" }, description = new { type = "string" }, instructions = new { type = "string" } }, required = new[] { "id", "name", "instructions" } }),
+        new("remove_agent_skill", "skills", true, "Remove an installed local skill.", new { type = "object", properties = new { id = new { type = "string" } }, required = new[] { "id" } }),
+        new("import_agent_skills", "skills", true, "Import a skill JSON manifest from the confined workspace.", new { type = "object", properties = new { path = new { type = "string" } }, required = new[] { "path" } }),
+        new("export_agent_skills", "skills", true, "Export installed skills to the confined workspace.", new { type = "object", properties = new { path = new { type = "string" } }, required = new[] { "path" } }),
         new("discover_installed_apps", "app", false, "Discover installed Windows applications from uninstall registries, including package name, publisher, and version.", new { type = "object", properties = new { limit = new { type = "integer" } } }),
         new("integrate_app", "app", true, "Save an approved app integration profile for later launch and UI targeting. The executable must remain in the Allowed Apps matrix.", new { type = "object", properties = new { display_name = new { type = "string" }, executable = new { type = "string" }, launch_arguments = new { type = "string" }, window_hint = new { type = "string" } }, required = new[] { "display_name", "executable" } }),
         new("install_package", "package", true, "Install an exact Windows package ID through winget. Requires package-install, shell permission, and local approval.", new { type = "object", properties = new { package_id = new { type = "string" } }, required = new[] { "package_id" } }),
+        new("create_agent_plan", "planner", false, "Create a persistent task plan that survives restart and checkpoints each step.", new { type = "object", properties = new { goal = new { type = "string" }, steps = new { type = "array", items = new { type = "string" } } }, required = new[] { "goal", "steps" } }),
+        new("pause_agent_plan", "planner", false, "Pause the persistent task plan for human review.", new { type = "object", properties = new { } }),
+        new("resume_agent_plan", "planner", false, "Resume the persistent task plan.", new { type = "object", properties = new { } }),
+        new("create_agent_schedule", "scheduler", true, "Create a local recurring task in pending approval state.", new { type = "object", properties = new { name = new { type = "string" }, prompt = new { type = "string" }, interval_minutes = new { type = "integer" } }, required = new[] { "name", "prompt" } }),
+        new("approve_agent_schedule", "scheduler", true, "Approve a pending local recurring task. Requires explicit local approval.", new { type = "object", properties = new { id = new { type = "string" } }, required = new[] { "id" } }),
     };
 
     public DeviceAgentRuntimeService(NativeToolExecutor executor)
@@ -339,6 +348,10 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         string? attachedImageBase64 = null)
     {
         _seenToolCalls.Clear();
+        if (AgentPlanService.Recover() is { } recovered)
+        {
+            AgentTakeoverService.UpdateActionLabel($"Recovered plan: {recovered.Goal} at step {recovered.CurrentStep + 1}");
+        }
         var agent = config.DeviceAgent ?? new DeviceAgentSettings();
         var provider = (agent.Provider ?? "openai").Trim().ToLowerInvariant();
         var baseUrl = string.IsNullOrWhiteSpace(agent.BaseUrl)
@@ -790,8 +803,41 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         }
 
         onProgress?.Invoke($"▶ Executing {toolName}...");
+        var mutating = IsToolMutating(toolName);
+        string? beforeScreenshotHash = null;
+        if (IsVisualMutatingTool(toolName) && agent.AutoVerifyVisualActions &&
+            config.Policy.AllowTier3 && config.Policy.MaxTierUnattended >= 3)
+        {
+            try
+            {
+                var dir = config.ScreenshotDirectory;
+                var before = ScreenCaptureService.CapturePrimaryScreen(dir, Math.Max(0, agent.PinnedMonitorIndex));
+                beforeScreenshotHash = Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(before.Base64Png)));
+            }
+            catch { }
+        }
+        var reliability = AgentReliabilityService.ForTool(toolName, mutating);
+        var idempotencyKey = AgentReliabilityService.IdempotencyKey(toolName, argsJson);
+        if (!AgentReliabilityService.TryReserve(idempotencyKey, mutating, out var prior))
+        {
+            return (prior ?? AgentReliabilityService.Result(false, "duplicate_mutation", "This mutating tool call already completed in this session."), null);
+        }
+        if (AgentWorkflowSandboxService.DryRun || AgentWorkflowSandboxService.PolicySimulation)
+        {
+            AgentReliabilityService.Complete(idempotencyKey, "simulated");
+            return (AgentWorkflowSandboxService.Simulate(toolName, argsJson, mutating, true), null);
+        }
         AgentTakeoverService.UpdateActionLabel($"Running {toolName}");
-        var (ok, resultJson) = await _executor.ExecuteAsync(toolName, argsJson, config, ct);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(reliability.TimeoutSeconds));
+        var (ok, resultJson) = await _executor.ExecuteAsync(toolName, argsJson, config, timeoutCts.Token);
+        if (!ok && reliability.RetryOnTimeout && reliability.MaxAttempts > 1)
+        {
+            await Task.Delay(250, ct);
+            (ok, resultJson) = await _executor.ExecuteAsync(toolName, argsJson, config, ct);
+        }
+        AgentReliabilityService.Complete(idempotencyKey, resultJson);
         onProgress?.Invoke(ok ? $"✓ {toolName} completed" : $"✗ {toolName} failed");
         string? shot = null;
         try
@@ -801,6 +847,21 @@ public sealed class DeviceAgentRuntimeService : IDisposable
             else if (doc.RootElement.TryGetProperty("base64_data", out var b2Prop)) shot = b2Prop.GetString();
         }
         catch { }
+
+        if (ok && IsVisualMutatingTool(toolName) && shot is null)
+        {
+            var handoff = AgentHumanHandoffService.Inspect(resultJson);
+            if (handoff.Required)
+            {
+                AgentPlanService.SetStatus("paused");
+                return (JsonSerializer.Serialize(new
+                {
+                    human_handoff_required = true,
+                    handoff.Reason,
+                    handoff.SafeInstruction,
+                }), null);
+            }
+        }
 
         if (shot is null && ok && agent.EnableVisionInLoop && agent.AutoVerifyVisualActions &&
             IsVisualMutatingTool(toolName) &&
@@ -815,6 +876,16 @@ public sealed class DeviceAgentRuntimeService : IDisposable
                     : config.ScreenshotDirectory;
                 var verifyShot = ScreenCaptureService.CapturePrimaryScreen(dir, monIdx);
                 shot = verifyShot.Base64Png;
+                var afterHash = Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(Convert.FromBase64String(shot)));
+                var verification = new
+                {
+                    verified = beforeScreenshotHash is null || !string.Equals(beforeScreenshotHash, afterHash, StringComparison.Ordinal),
+                    confidence = beforeScreenshotHash is null ? 0.5 : string.Equals(beforeScreenshotHash, afterHash, StringComparison.Ordinal) ? 0.1 : 0.9,
+                    before_hash = beforeScreenshotHash,
+                    after_hash = afterHash,
+                };
+                resultJson = MergeVerification(resultJson, verification);
             }
             catch
             {
@@ -833,6 +904,22 @@ public sealed class DeviceAgentRuntimeService : IDisposable
             or "desktop_a11y_act" or "desktop_a11y_batch"
             or "desktop_open_application" or "launch_approved_application" or "open_application"
             or "maximize_window" or "focus_window" or "keyboard_type" or "press_hotkey";
+    }
+
+    private static string MergeVerification(string resultJson, object verification)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(resultJson);
+            var values = doc.RootElement.EnumerateObject()
+                .ToDictionary(p => p.Name, p => (object?)JsonSerializer.Deserialize<JsonElement>(p.Value.GetRawText()));
+            values["visual_verification"] = verification;
+            return JsonSerializer.Serialize(values);
+        }
+        catch
+        {
+            return JsonSerializer.Serialize(new { result = resultJson, visual_verification = verification });
+        }
     }
 
     private static string StripBase64ForLlm(string json)

@@ -203,6 +203,21 @@ public sealed class NativeToolExecutor
                 "list_agent_skills" => new { skills = AgentSkillService.Load() },
                 "install_agent_skill" => InstallAgentSkill(args),
                 "set_agent_skill_enabled" => SetAgentSkillEnabled(args),
+                "update_agent_skill" => AgentSkillService.Update(
+                    args.TryGetProperty("id", out var skillId) ? skillId.GetString() ?? "" : "",
+                    args.TryGetProperty("name", out var skillName) ? skillName.GetString() ?? "" : "",
+                    args.TryGetProperty("description", out var skillDescription) ? skillDescription.GetString() ?? "" : "",
+                    args.TryGetProperty("instructions", out var skillInstructions) ? skillInstructions.GetString() ?? "" : ""),
+                "remove_agent_skill" => new
+                {
+                    removed = AgentSkillService.Remove(args.TryGetProperty("id", out var removeSkillId) ? removeSkillId.GetString() ?? "" : ""),
+                },
+                "import_agent_skills" => new
+                {
+                    imported = AgentSkillService.Import(ResolveWorkspacePath(config,
+                        args.TryGetProperty("path", out var importSkillPath) ? importSkillPath.GetString() ?? "" : "")),
+                },
+                "export_agent_skills" => ExportAgentSkills(config, args),
                 "discover_installed_apps" => new
                 {
                     apps = AgentAppService.DiscoverInstalledApps(
@@ -218,6 +233,18 @@ public sealed class NativeToolExecutor
                     config,
                     args.TryGetProperty("package_id", out var packageId) ? packageId.GetString() ?? "" : "",
                     ct),
+                "create_agent_plan" => AgentPlanService.Create(
+                    args.TryGetProperty("goal", out var planGoal) ? planGoal.GetString() ?? "" : "",
+                    args.TryGetProperty("steps", out var planSteps) && planSteps.ValueKind == JsonValueKind.Array
+                        ? planSteps.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString() ?? "")
+                        : Array.Empty<string>()),
+                "pause_agent_plan" => PauseAgentPlan(),
+                "resume_agent_plan" => ResumeAgentPlan(),
+                "create_agent_schedule" => AgentScheduleService.Create(
+                    args.TryGetProperty("name", out var scheduleName) ? scheduleName.GetString() ?? "" : "",
+                    args.TryGetProperty("prompt", out var schedulePrompt) ? schedulePrompt.GetString() ?? "" : "",
+                    args.TryGetProperty("interval_minutes", out var intervalMinutes) && intervalMinutes.TryGetInt32(out var interval) ? interval : 60),
+                "approve_agent_schedule" => ApproveAgentSchedule(args),
                 _ => throw new InvalidOperationException($"Tool '{tool}' is not supported by native C# executor."),
             };
 
@@ -288,6 +315,37 @@ public sealed class NativeToolExecutor
             args.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
             args.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True);
         return new { status = skill.Enabled ? "enabled" : "disabled", skill };
+    }
+
+    private static object PauseAgentPlan()
+    {
+        AgentPlanService.SetStatus("paused");
+        return new { status = "paused" };
+    }
+
+    private static object ResumeAgentPlan()
+    {
+        AgentPlanService.SetStatus("active");
+        return new { status = "active", plan = AgentPlanService.Recover() };
+    }
+
+    private static object ExportAgentSkills(AgentGuiConfig config, JsonElement args)
+    {
+        var path = ResolveWorkspacePath(config, args.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "");
+        AgentSkillService.Export(path);
+        return new { status = "exported", path };
+    }
+
+    private static object ApproveAgentSchedule(JsonElement args)
+    {
+        var id = args.TryGetProperty("id", out var p) ? p.GetString() ?? "" : "";
+        var tasks = AgentScheduleService.Load();
+        var task = tasks.FirstOrDefault(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+                   ?? throw new InvalidOperationException($"Schedule '{id}' was not found.");
+        task.Approved = true;
+        task.NextRunUtc = DateTimeOffset.UtcNow.AddMinutes(task.IntervalMinutes);
+        AgentScheduleService.Save(tasks);
+        return new { status = "approved", task };
     }
 
     private static object GetSystemInfo()
@@ -417,6 +475,9 @@ public sealed class NativeToolExecutor
 
         return candidate;
     }
+
+    private static string ResolveWorkspacePath(AgentGuiConfig config, string relativePath) =>
+        ConfineWorkspacePath(config.Workspace, relativePath);
 
     private static void EnsureNoReparsePoints(string workspaceRoot, string candidate)
     {
@@ -1205,6 +1266,10 @@ public sealed class NativeToolExecutor
             psi.Arguments = argStr;
         }
         using var proc = Process.Start(psi);
+        if (proc is not null)
+        {
+            AgentActionTimelineService.RecordProcessLaunch("desktop_open_application", proc.Id, launchTarget);
+        }
         return new { status = "launched", app = launchTarget, pid = proc?.Id ?? 0 };
     }
 

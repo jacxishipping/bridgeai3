@@ -13,6 +13,8 @@ public sealed class AgentAppIntegration
     public string Executable { get; set; } = "";
     public string LaunchArguments { get; set; } = "";
     public string WindowHint { get; set; } = "";
+    public List<string> LearnedSelectors { get; set; } = new();
+    public List<string> Recipes { get; set; } = new();
 }
 
 public static class AgentAppService
@@ -104,6 +106,50 @@ public static class AgentAppService
         return integration;
     }
 
+    public static AgentAppIntegration Learn(string id, IEnumerable<string>? selectors, IEnumerable<string>? recipes)
+    {
+        var integrations = Load();
+        var integration = integrations.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+                          ?? throw new InvalidOperationException($"Integration '{id}' is not registered.");
+        if (selectors is not null)
+            integration.LearnedSelectors = selectors.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+        if (recipes is not null)
+            integration.Recipes = recipes.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).Take(50).ToList();
+        Save(integrations);
+        return integration;
+    }
+
+    private static void Save(IEnumerable<AgentAppIntegration> integrations)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(DefaultPath)!);
+        File.WriteAllText(DefaultPath, JsonSerializer.Serialize(integrations.Take(100).ToList(), JsonOptions));
+    }
+
+    public static async Task<object> SmokeTestAsync(AgentAppIntegration integration, CancellationToken ct)
+    {
+        var started = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(integration.Executable)).FirstOrDefault();
+        bool launched = false;
+        if (started is null)
+        {
+            started = Process.Start(new ProcessStartInfo
+            {
+                FileName = integration.Executable,
+                Arguments = integration.LaunchArguments,
+                UseShellExecute = true,
+            });
+            launched = true;
+        }
+        if (started is null) return new { ok = false, detail = "The process did not start." };
+        var deadline = DateTime.UtcNow.AddSeconds(8);
+        while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            if (WindowManagementService.ListVisibleWindows(integration.WindowHint, 10).Count > 0)
+                return new { ok = true, launched, pid = started.Id, window_hint = integration.WindowHint };
+            await Task.Delay(250, ct);
+        }
+        return new { ok = false, launched, pid = started.Id, detail = $"No visible window matched '{integration.WindowHint}'." };
+    }
+
     public static async Task<object> InstallPackageAsync(AgentGuiConfig config, string packageId, CancellationToken ct)
     {
         if (!config.Policy.AllowPackageInstall || !config.Policy.AllowShell)
@@ -133,6 +179,12 @@ public static class AgentAppService
         await process.WaitForExitAsync(ct);
         var output = await outputTask;
         var error = await errorTask;
+        var discovered = process.ExitCode == 0 ? DiscoverInstalledApps(300) : new List<object>();
+        var rollback = $"winget uninstall --exact --id {id}";
+        if (process.ExitCode == 0)
+        {
+            AgentActionTimelineService.RecordPackageInstall(id, rollback);
+        }
         return new
         {
             package_id = id,
@@ -140,6 +192,9 @@ public static class AgentAppService
             installed = process.ExitCode == 0,
             output = output[..Math.Min(output.Length, 6000)],
             error = error[..Math.Min(error.Length, 2000)],
+            discovered_apps = discovered,
+            rollback_command = rollback,
+            rollback_requires_approval = true,
         };
     }
 }

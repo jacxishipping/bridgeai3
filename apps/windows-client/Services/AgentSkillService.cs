@@ -97,6 +97,42 @@ public static class AgentSkillService
         return skill;
     }
 
+    public static AgentSkill Update(string id, string name, string description, string instructions)
+    {
+        var skills = Load();
+        var skill = skills.FirstOrDefault(s => s.Id.Equals(id.Trim(), StringComparison.OrdinalIgnoreCase))
+                   ?? throw new InvalidOperationException($"Skill '{id}' is not installed.");
+        skill.Name = name.Trim();
+        skill.Description = description.Trim();
+        skill.Instructions = instructions.Trim();
+        Save(skills);
+        return skill;
+    }
+
+    public static bool Remove(string id)
+    {
+        var skills = Load();
+        bool removed = skills.RemoveAll(s => s.Id.Equals(id.Trim(), StringComparison.OrdinalIgnoreCase)) > 0;
+        if (removed) Save(skills);
+        return removed;
+    }
+
+    public static void Export(string destination) =>
+        File.WriteAllText(destination, JsonSerializer.Serialize(Load(), JsonOptions));
+
+    public static int Import(string source)
+    {
+        var imported = JsonSerializer.Deserialize<List<AgentSkill>>(File.ReadAllText(source), JsonOptions)
+                       ?? throw new InvalidDataException("Skill import is not a skill list.");
+        int count = 0;
+        foreach (var skill in imported)
+        {
+            Install(skill.Name, skill.Description, skill.Instructions, skill.RequiredTools);
+            count++;
+        }
+        return count;
+    }
+
     public static string BuildPromptBlock(AgentGuiConfig config)
     {
         var enabledSkills = Load().Where(s => s.Enabled).ToList();
