@@ -15,6 +15,8 @@ namespace AIBridgeClient.Services;
 
 public sealed class NativeToolExecutor
 {
+    private static long? _lastDesktopTargetHandle;
+    private static string? _lastDesktopTargetTitle;
     private readonly SystemMonitorService _monitor;
     private readonly string _screenshotDir;
 
@@ -1159,7 +1161,19 @@ public sealed class NativeToolExecutor
         var title = GetTitleArg(args);
         long? hwnd = args.TryGetProperty("handle", out var hEl) && hEl.TryGetInt64(out var h) ? h : null;
         var win = WindowManagementService.FocusWindow(title, hwnd);
+        _lastDesktopTargetHandle = win?.Handle;
+        _lastDesktopTargetTitle = win?.Title;
         return new { status = "focused", window = win };
+    }
+
+    private static void RestoreLastDesktopTarget()
+    {
+        if (_lastDesktopTargetHandle is null && string.IsNullOrWhiteSpace(_lastDesktopTargetTitle))
+        {
+            return;
+        }
+        WindowManagementService.FocusWindow(_lastDesktopTargetTitle, _lastDesktopTargetHandle);
+        Thread.Sleep(80);
     }
 
     private static string? GetTitleArg(JsonElement args) =>
@@ -1338,6 +1352,7 @@ public sealed class NativeToolExecutor
     private static object MouseClick(AgentGuiConfig config, JsonElement args)
     {
         RequireDesktopControl(config);
+        RestoreLastDesktopTarget();
         int x = args.TryGetProperty("x", out var xEl) ? xEl.GetInt32() : 0;
         int y = args.TryGetProperty("y", out var yEl) ? yEl.GetInt32() : 0;
         string button = args.TryGetProperty("button", out var bEl) ? bEl.GetString() ?? "left" : "left";
@@ -1361,6 +1376,7 @@ public sealed class NativeToolExecutor
     private static object KeyboardType(AgentGuiConfig config, JsonElement args)
     {
         RequireDesktopControl(config);
+        RestoreLastDesktopTarget();
         string text = args.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
         DesktopInputService.TypeText(text);
         return new { status = "ok", length = text.Length };
@@ -1369,6 +1385,7 @@ public sealed class NativeToolExecutor
     private static object KeyPress(AgentGuiConfig config, JsonElement args)
     {
         RequireDesktopControl(config);
+        RestoreLastDesktopTarget();
         if (args.TryGetProperty("key", out var kEl) && kEl.GetString() is { Length: > 0 } keyName)
         {
             ushort vkNamed = DesktopInputService.ResolveVirtualKey(keyName);
@@ -1523,7 +1540,7 @@ public sealed class NativeToolExecutor
             : args.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? ""
             : args.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
         string? markId = args.TryGetProperty("mark_id", out var mEl) ? mEl.GetString() : null;
-        string? window = args.TryGetProperty("window", out var wEl) ? wEl.GetString() : null;
+        string? window = args.TryGetProperty("window", out var wEl) ? wEl.GetString() : _lastDesktopTargetTitle;
         string button = args.TryGetProperty("button", out var bEl) ? bEl.GetString() ?? "left" : "left";
         bool dbl = (args.TryGetProperty("double_click", out var dEl) && dEl.ValueKind == JsonValueKind.True) ||
                    (args.TryGetProperty("clicks", out var cEl) && cEl.TryGetInt32(out var clicks) && clicks >= 2);
@@ -1536,7 +1553,7 @@ public sealed class NativeToolExecutor
         RequireDesktopControl(config);
         string query = args.TryGetProperty("query", out var qEl) ? qEl.GetString() ?? ""
             : args.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
-        string? window = args.TryGetProperty("window", out var wEl) ? wEl.GetString() : null;
+        string? window = args.TryGetProperty("window", out var wEl) ? wEl.GetString() : _lastDesktopTargetTitle;
         var invoked = UiAutomationService.InvokeElement(query, window);
         return new { status = "invoked", element = invoked };
     }
@@ -1549,7 +1566,7 @@ public sealed class NativeToolExecutor
         string value = args.TryGetProperty("value", out var vEl) ? vEl.GetString() ?? ""
             : args.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
         bool submit = args.TryGetProperty("submit", out var sEl) && sEl.ValueKind == JsonValueKind.True;
-        string? window = args.TryGetProperty("window", out var wEl) ? wEl.GetString() : null;
+        string? window = args.TryGetProperty("window", out var wEl) ? wEl.GetString() : _lastDesktopTargetTitle;
         var updated = UiAutomationService.SetElementValue(query, value, submit, window);
         return new { status = "updated", element = updated, length = value.Length };
     }
