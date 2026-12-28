@@ -67,6 +67,9 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .boxbtn:active{transform:scale(.96)}
 .boxbtn b{min-width:calc(28*var(--u));height:calc(28*var(--u));border-radius:99px;background:var(--butter);color:var(--ink);display:grid;place-items:center;font-variant-numeric:tabular-nums;transition:transform .25s var(--spring)}
 .boxbtn b.hit{animation:hit .5s var(--spring)}@keyframes hit{35%{transform:scale(1.42) rotate(-6deg)}70%{transform:scale(.92) rotate(3deg)}}
+.sndbtn{right:calc(188*var(--u));top:calc(22*var(--u));width:calc(44*var(--u));height:calc(44*var(--u));border-radius:99px;display:grid;place-items:center;color:var(--cocoa);font-size:calc(16*var(--u));transition:background .25s var(--ease),color .25s var(--ease),transform .2s var(--spring),box-shadow .25s var(--ease);box-shadow:0 4px 14px rgba(14,22,38,.14)}
+.sndbtn:hover{transform:translateY(-1px);box-shadow:0 6px 18px rgba(14,22,38,.22)}.sndbtn:active{transform:scale(.94)}
+.sndbtn[aria-pressed=true]{background:var(--cocoa);color:var(--butter)}
 .toast{position:fixed;right:calc(46*var(--u));top:calc(74*var(--u));z-index:18;pointer-events:none;background:var(--ink);color:var(--butter);padding:calc(6*var(--u)) calc(12*var(--u));border-radius:99px;font-size:calc(12.5*var(--u));box-shadow:0 8px 24px rgba(14,22,38,.32);opacity:0;transform:translateY(8px) scale(.92);transition:opacity .25s var(--ease),transform .32s var(--spring)}
 .toast.show{opacity:1;transform:translateY(0) scale(1)}
 .head{left:calc(40*var(--u));top:calc(96*var(--u));width:calc(365*var(--u));color:var(--cocoa);transition:color .5s;pointer-events:none}
@@ -191,6 +194,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 :root{--u:clamp(.9px,100vw/400,1.3px)}
 .logo{left:16px;top:18px;font-size:24px}
 .boxbtn{right:12px;top:10px;height:40px;padding-left:14px;gap:8px}
+.sndbtn{right:148px;top:10px;width:40px;height:40px;font-size:15px}
 .modes{top:60px;left:12px;transform:none;height:42px}.modes button{padding:0 15px}
 .head,.walk .head{left:16px;top:118px;bottom:auto;width:calc(100vw - 170px)}.head h1{font-size:38px}.head p{font-size:14.5px;max-width:230px;margin-top:8px}
 .map{right:12px;top:60px;width:132px;border-radius:12px}
@@ -217,6 +221,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 <a class="ui logo d" style="text-decoration:none" href="#" id="logo">AI Bridge</a>
 <a class="ui repopill" href="https://github.com/jacxishipping/bridgeai3" target="_blank" rel="noopener noreferrer">jacxishipping/bridgeai3 · v0.3.0</a>
 <nav class="ui card modes l" aria-label="View"><button data-m="1">3D view</button><button data-m="walk">Walk</button><button data-m="0">Topology</button><button id="autotour" class="tourbtn" aria-pressed="false" title="Guided auto-tour through all stations">▶ Tour</button></nav>
+<button class="ui card sndbtn" id="sndbtn" aria-pressed="false" aria-label="Toggle ambient and UI sound" title="Toggle subtle UI & ambient sound (muted by default)">🔇</button>
 <button class="ui boxbtn l" id="boxbtn" aria-expanded="false">Your stack<b id="cnt">0</b></button>
 <header class="ui head" id="head" aria-live="polite"><h1 class="d"></h1><p></p></header>
 <div class="ui card panel" id="panel" role="group" aria-label="Control plane switches"></div>
@@ -286,7 +291,7 @@ const C={
       "title":"OAuth gateway",
       "text":"OAuth 2.1 PKCE S256, OIDC RBAC, CSRF protection, and device mTLS pinning.",
       "img":"assets/node2.png",
-      "core":[0.06,0.03,0.88,0.94],
+      "core":[0.15,0.04126,0.7,0.9175],
       "fx":{
         "light":"assets/node2-light.png",
         "lamp":"assets/node2-lamp.png",
@@ -305,7 +310,7 @@ const C={
       "title":"Agent hub",
       "text":"Stdio MCP, Streamable HTTP, and the React dashboard. Tap a dot to build your stack.",
       "img":"assets/node3.png",
-      "core":[0.06,0.03,0.88,0.94],
+      "core":[0.15,0.04126,0.7,0.9175],
       "fx":{
         "light":"assets/node3-light.png",
         "shelf":"assets/node3-shelf.png",
@@ -324,7 +329,7 @@ const C={
       "title":"Host fleet",
       "text":"Outbound-only HTTPS/WSS agents for Windows, Linux, and macOS — zero inbound ports.",
       "img":"assets/node4.png",
-      "core":[0.06,0.03,0.88,0.94],
+      "core":[0.15,0.04126,0.7,0.9175],
       "fx":{"light":"assets/node4-light.png"},
       "pins":[
         {"x":0.56,"y":0.57,"t":"Windows WPF Client","p":"Native C# .NET 9 WPF agent with Win32 DPAPI vault, Live Desktop, and AIBridgeSetup.exe silent MDM installer.","tag":".NET 9 WPF","key":"windows"},
@@ -337,7 +342,7 @@ const C={
       "title":"Policy engine",
       "text":"Four-tier fail-closed risk gating with pre-publish diff, blast radius, and dry-run simulation.",
       "img":"assets/node5.png",
-      "core":[0.06,0.03,0.88,0.94],
+      "core":[0.15,0.04126,0.7,0.9175],
       "fx":{
         "light":"assets/node5-light.png",
         "oven":"assets/node5-oven.png"
@@ -354,7 +359,7 @@ const C={
       "title":"Audit vault",
       "text":"Recursive secret redaction and hash-chained audit logs verified via GET /api/audit/verify.",
       "img":"assets/node6.png",
-      "core":[0.06,0.03,0.88,0.94],
+      "core":[0.15,0.04126,0.7,0.9175],
       "fx":{
         "light":"assets/node6-light.png",
         "oven":"assets/node6-oven.png",
@@ -550,6 +555,27 @@ function draw(){const v=view();gl.uniform4f(uCam,v.sx,v.sy,v.cx,v.cy);
   C.fx.forEach((x,j)=>{const t=N.fx[x.id]&&stills[nodeNow+'/'+x.id]?.tex;bind(3+j,t);ws[j]=t?wt[x.id]:0});
   bind(8,N.fx.lx&&(stills[nodeNow+'/lx']?.tex||stills[nodeNow+'/light']?.tex));gl.uniform1fv(uW,ws);gl.drawArrays(gl.TRIANGLES,0,3);placePins(v);placeMap()}
 
+/* ---------- Subtle Web Audio Sound Design (muted by default) ---------- */
+const sndBtn=$('#sndbtn');let ac=null,sndOn=false,ambGain=null;
+function ensureAudio(){if(ac)return;const Ctx=window.AudioContext||window.webkitAudioContext;if(!Ctx)return;ac=new Ctx();
+  const o1=ac.createOscillator(),o2=ac.createOscillator(),flt=ac.createBiquadFilter(),g=ac.createGain();
+  o1.type='sine';o1.frequency.value=68;o2.type='triangle';o2.frequency.value=102;
+  flt.type='lowpass';flt.frequency.value=180;g.gain.value=0;
+  o1.connect(flt);o2.connect(flt);flt.connect(g);g.connect(ac.destination);o1.start();o2.start();ambGain=g}
+function tone(freq,dur,gain=.04,type='sine',slide=0){if(!sndOn||!ac)return;const t=ac.currentTime,o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.setValueAtTime(freq,t);if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+dur);
+  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(gain,t+.008);g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+dur+.01)}
+const SFX={
+  tap:()=>tone(520,.055,.03,'sine',680),
+  sw:v=>tone(v?620:360,.065,.04,'triangle',v?780:280),
+  add:()=>{tone(587,.09,.035,'sine');setTimeout(()=>tone(880,.14,.035,'sine'),65)},
+  warn:()=>{tone(190,.16,.05,'sawtooth',135);setTimeout(()=>tone(150,.18,.045,'sawtooth',115),140)}
+};
+sndBtn.onclick=()=>{sndOn=!sndOn;sndBtn.setAttribute('aria-pressed',sndOn);sndBtn.textContent=sndOn?'🔊':'🔇';
+  if(sndOn){ensureAudio();if(ac&&ac.state==='suspended')ac.resume();if(ambGain)ambGain.gain.setTargetAtTime(.014,ac.currentTime,.35);SFX.tap()}
+  else if(ambGain&&ac){ambGain.gain.setTargetAtTime(0,ac.currentTime,.2)}};
+
 /* ---------- 4-Tier Policy & Audit Simulator ---------- */
 const simEl=$('#sim');
 const TIERS=[
@@ -579,17 +605,17 @@ auth: Bearer [REDACTED]
 chain: sha256:${tampered?'dead..bad0':s.hash}
 → ${note}${extra}</div></div>
     <div class="sim-acts"><button class="l" id="simVerify">Verify chain</button><button class="l bad" id="simTamper">${tampered?'Reset chain':'Simulate tamper'}</button></div>`;
-  simEl.querySelectorAll('[data-ti]').forEach(b=>b.onclick=()=>{simIdx=+b.dataset.ti;simSeq++;auditState='idle';renderSim()});
-  $('#simVerify').onclick=()=>{auditState='verified';renderSim()};
-  $('#simTamper').onclick=()=>{auditState=tampered?'verified':'tampered';renderSim()};
+  simEl.querySelectorAll('[data-ti]').forEach(b=>b.onclick=()=>{simIdx=+b.dataset.ti;simSeq++;auditState='idle';SFX.tap();renderSim()});
+  $('#simVerify').onclick=()=>{auditState='verified';SFX.add();renderSim()};
+  $('#simTamper').onclick=()=>{auditState=tampered?'verified':'tampered';if(auditState==='tampered')SFX.warn();else SFX.add();renderSim()};
 }
 renderSim();
 
 /* ---------- interface ---------- */
 const chips=$('#chips'),panel=$('#panel'),head=$('#head'),pinsEl=$('#pins'),hint=$('#hint');
-C.nodes.forEach((n,i)=>{if(i<2)return;const b=document.createElement('button');b.textContent=n.name;b.onclick=()=>go(i);n.chip=b;chips.append(b)});
+C.nodes.forEach((n,i)=>{if(i<2)return;const b=document.createElement('button');b.textContent=n.name;b.onclick=()=>{stopTour();SFX.tap();go(i)};n.chip=b;chips.append(b)});
 C.fx.forEach(f=>{const b=document.createElement('button');b.setAttribute('role','switch');b.setAttribute('aria-checked','true');b.innerHTML=`<span>${f.name}</span><i></i>`;b.onclick=()=>set(f.id,!on[f.id]);f.el=b;panel.append(b)});
-function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);if(id==='shelf')stock();if(id==='oven')renderSim();dirty=true}
+function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);SFX.sw(v);if(id==='shelf')stock();if(id==='oven')renderSim();dirty=true}
 document.querySelectorAll('.modes button[data-m]').forEach(b=>b.onclick=()=>{stopTour();const m=b.dataset.m;if(m==='walk'){if(pos<1.5||(tw&&tw.to<2))go(lastRoom)}else go(+m)});
 let lastRoom=2;$('#logo').onclick=e=>{e.preventDefault();stopTour();go(1)};
 /* Auto-Tour & Deep-Linkable Hash URLs */
@@ -606,10 +632,10 @@ const stack={};
 const toastEl=$('#toast');let toastT=null;
 function showToast(msg){toastEl.textContent=msg;toastEl.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>toastEl.classList.remove('show'),1700)}
 C.nodes.forEach((n,i)=>n.pins.forEach((p,pi)=>{const e=document.createElement('div');e.className='pin off';e.style.setProperty('--i',pi);p.el=e;
-  if(p.to!==undefined){e.innerHTML=`<button class="tag l">${C.nodes[p.to].name}</button>`;e.firstChild.onclick=()=>{stopTour();go(p.to)}}
+  if(p.to!==undefined){e.innerHTML=`<button class="tag l">${C.nodes[p.to].name}</button>`;e.firstChild.onclick=()=>{stopTour();SFX.tap();go(p.to)}}
   else{e.innerHTML=`<button class="dot" aria-label="${p.t}"></button><div class="card pop"><h3 class="d">${p.t}</h3><p>${p.p}</p>${p.tag?`<div class="row"><b>${p.tag}</b><button class="cta l">Add to stack</button></div>`:''}</div>`;
-    e.firstChild.onclick=()=>{const o=e.classList.contains('open');closePins();if(!o){e.classList.add('open');if(W<821)look.tx=p.x-.5}};
-    const c=e.querySelector('.cta');if(c){p.cta=c;c.onclick=()=>{stack[p.t]=stack[p.t]||{tag:p.tag,key:p.key,q:0};stack[p.t].q++;stackUI();const k=$('#cnt');k.classList.remove('hit');void k.offsetWidth;k.classList.add('hit');showToast('+1 '+p.t);c.textContent='Added';setTimeout(()=>c.textContent=on.shelf?'Add to stack':'Sessions paused',900)}}}
+    e.firstChild.onclick=()=>{const o=e.classList.contains('open');closePins();if(!o){e.classList.add('open');SFX.tap();if(W<821)look.tx=p.x-.5}};
+    const c=e.querySelector('.cta');if(c){p.cta=c;c.onclick=()=>{stack[p.t]=stack[p.t]||{tag:p.tag,key:p.key,q:0};stack[p.t].q++;stackUI();const k=$('#cnt');k.classList.remove('hit');void k.offsetWidth;k.classList.add('hit');SFX.add();showToast('+1 '+p.t);c.textContent='Added';setTimeout(()=>c.textContent=on.shelf?'Add to stack':'Sessions paused',900)}}}
   pinsEl.append(e)}));
 function stock(){C.nodes.forEach(n=>n.pins.forEach(p=>{if(p.cta){p.cta.disabled=!on.shelf;p.cta.textContent=on.shelf?'Add to stack':'Sessions paused'}}))}
 function closePins(){document.querySelectorAll('.pin.open').forEach(p=>p.classList.remove('open'))}
