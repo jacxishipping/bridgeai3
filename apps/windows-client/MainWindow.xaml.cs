@@ -3468,11 +3468,43 @@ public partial class MainWindow : Window
             AgFnAutoVerifyChk.IsChecked = a.AutoVerifyVisualActions;
             AgFnConfirmMutateChk.IsChecked = a.ConfirmMutatingFunctions;
             AgSetDisabledToolsBox.Text = string.Join(", ", f.DisabledTools ?? new List<string>());
+            var skills = AgentSkillService.Load();
+            AgSkillsStatusText.Text = skills.Count == 0
+                ? "No local skills installed."
+                : $"{skills.Count(s => s.Enabled)} active skill(s) · {skills.Count} installed";
         }
         finally
         {
             _loadingAgentSettings = false;
         }
+    }
+
+    private void OnAgInstallSkillClick(object sender, RoutedEventArgs e)
+    {
+        var prompt = !string.IsNullOrWhiteSpace(AgPromptBox.Text)
+            ? AgPromptBox.Text.Trim()
+            : _activeThread.Messages.LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            ShowToast("Type or run a prompt first, then install it as a skill.");
+            return;
+        }
+        var defaultName = prompt.Length > 48 ? prompt[..48] + "..." : prompt;
+        var confirm = System.Windows.MessageBox.Show(
+            $"Install this reusable local agent skill?\n\n{defaultName}",
+            "Install Agent Skill",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes) return;
+        var skill = AgentSkillService.Install(
+            defaultName,
+            $"Saved workflow on {DateTime.Now:yyyy-MM-dd HH:mm}",
+            prompt,
+            Array.Empty<string>());
+        AgSkillsStatusText.Text = $"{AgentSkillService.Load().Count(s => s.Enabled)} active skill(s) installed";
+        AppendLog("ok", $"Installed agent skill '{skill.Name}'.");
+        ShowToast("Agent skill installed and activated");
     }
 
     private void SaveDeviceAgentSettingsFromUi()

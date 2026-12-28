@@ -1838,6 +1838,8 @@
                                                                         <Button Content="Test AI API" Style="{StaticResource BtnStyle}" Padding="8,6" FontSize="11.5" Margin="0,0,4,0" Click="OnAgTestApiClick"/>
                                                                         <Button Content="Save Agent Settings" Style="{StaticResource PrimaryBtnStyle}" Padding="8,6" FontSize="11.5" Margin="4,0,0,0" Click="OnAgSaveSettingsClick"/>
                                                                     </UniformGrid>
+                                                                    <Button Content="Install Last Prompt as Agent Skill" Style="{StaticResource BtnStyle}" Padding="8,6" FontSize="11.5" Margin="0,6,0,0" Click="OnAgInstallSkillClick"/>
+                                                                    <TextBlock x:Name="AgSkillsStatusText" Text="No local skills installed." FontSize="10.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                                     <TextBlock x:Name="AgApiTestStatusText" Text="Configure your AI provider and prompt, then Save." FontSize="11" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"/>
                                                                 </StackPanel>
                                                             </Border>

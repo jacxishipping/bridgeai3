@@ -200,6 +200,24 @@ public sealed class NativeToolExecutor
                 "remember_fact" => RememberFact(args),
                 "forget_fact" => ForgetFact(args),
                 "list_memory" => new { memories = AgentMemoryService.Load() },
+                "list_agent_skills" => new { skills = AgentSkillService.Load() },
+                "install_agent_skill" => InstallAgentSkill(args),
+                "set_agent_skill_enabled" => SetAgentSkillEnabled(args),
+                "discover_installed_apps" => new
+                {
+                    apps = AgentAppService.DiscoverInstalledApps(
+                        args.TryGetProperty("limit", out var appLimit) && appLimit.TryGetInt32(out var limit) ? limit : 80),
+                    integrations = AgentAppService.Load(),
+                },
+                "integrate_app" => AgentAppService.Integrate(
+                    args.TryGetProperty("display_name", out var displayName) ? displayName.GetString() ?? "" : "",
+                    args.TryGetProperty("executable", out var executable) ? executable.GetString() ?? "" : "",
+                    args.TryGetProperty("launch_arguments", out var launchArguments) ? launchArguments.GetString() : null,
+                    args.TryGetProperty("window_hint", out var windowHint) ? windowHint.GetString() : null),
+                "install_package" => await AgentAppService.InstallPackageAsync(
+                    config,
+                    args.TryGetProperty("package_id", out var packageId) ? packageId.GetString() ?? "" : "",
+                    ct),
                 _ => throw new InvalidOperationException($"Tool '{tool}' is not supported by native C# executor."),
             };
 
@@ -249,6 +267,27 @@ public sealed class NativeToolExecutor
         var key = args.TryGetProperty("key", out var kEl) ? kEl.GetString() ?? "" : "";
         bool removed = AgentMemoryService.Forget(key);
         return new { status = removed ? "forgotten" : "not_found", key = key.Trim() };
+    }
+
+    private static object InstallAgentSkill(JsonElement args)
+    {
+        var requiredTools = args.TryGetProperty("required_tools", out var tools) && tools.ValueKind == JsonValueKind.Array
+            ? tools.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString() ?? "").ToList()
+            : new List<string>();
+        var skill = AgentSkillService.Install(
+            args.TryGetProperty("name", out var name) ? name.GetString() ?? "" : "",
+            args.TryGetProperty("description", out var description) ? description.GetString() ?? "" : "",
+            args.TryGetProperty("instructions", out var instructions) ? instructions.GetString() ?? "" : "",
+            requiredTools);
+        return new { status = "installed", skill };
+    }
+
+    private static object SetAgentSkillEnabled(JsonElement args)
+    {
+        var skill = AgentSkillService.SetEnabled(
+            args.TryGetProperty("id", out var id) ? id.GetString() ?? "" : "",
+            args.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True);
+        return new { status = skill.Enabled ? "enabled" : "disabled", skill };
     }
 
     private static object GetSystemInfo()
@@ -1137,12 +1176,15 @@ public sealed class NativeToolExecutor
             throw new ArgumentException("Application name or path is required.");
         }
 
-        string launchTarget = requested;
+        var integration = AgentAppService.Load().FirstOrDefault(i =>
+            string.Equals(i.Id, requested, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(i.DisplayName, requested, StringComparison.OrdinalIgnoreCase));
+        string launchTarget = integration?.Executable ?? requested;
         if (!config.Policy.AllowUnrestrictedApps)
         {
-            var clean = Path.GetFileName(requested);
+            var clean = Path.GetFileName(launchTarget);
             if (string.IsNullOrWhiteSpace(clean) ||
-                requested.Contains('/') || requested.Contains('\\') ||
+                launchTarget.Contains('/') || launchTarget.Contains('\\') ||
                 !config.Policy.AllowedApps.Contains(clean, StringComparer.OrdinalIgnoreCase))
             {
                 throw new UnauthorizedAccessException($"Policy denied: application '{requested}' is not in the AllowedApps matrix.");
@@ -1156,7 +1198,7 @@ public sealed class NativeToolExecutor
             UseShellExecute = true,
         };
         var argStr = args.TryGetProperty("arguments", out var argEl) ? argEl.GetString()
-            : args.TryGetProperty("url", out var urlEl) ? urlEl.GetString() : null;
+            : args.TryGetProperty("url", out var urlEl) ? urlEl.GetString() : integration?.LaunchArguments;
         if (!string.IsNullOrWhiteSpace(argStr))
         {
             if (argStr.Contains('\0')) throw new ArgumentException("Invalid arguments.");

@@ -19,6 +19,7 @@ public sealed class DeviceAgentRuntimeService : IDisposable
 {
     private readonly NativeToolExecutor _executor;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(60) };
+    private readonly HashSet<string> _seenToolCalls = new(StringComparer.Ordinal);
 
     public sealed record ToolDescriptor(
         string Name,
@@ -95,6 +96,12 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         new("remember_fact", "sys", false, "Persist a user preference or device fact into long-term agent memory (~/.ai-bridge/agent_memory.json).", new { type = "object", properties = new { key = new { type = "string" }, value = new { type = "string" } }, required = new[] { "key", "value" } }),
         new("forget_fact", "sys", false, "Remove a stored key from long-term agent memory.", new { type = "object", properties = new { key = new { type = "string" } }, required = new[] { "key" } }),
         new("list_memory", "sys", false, "List all saved user preferences and device facts from agent memory.", new { type = "object", properties = new { } }),
+        new("list_agent_skills", "skills", false, "List installed agent skills and activation status.", new { type = "object", properties = new { } }),
+        new("install_agent_skill", "skills", true, "Install or update a local reusable skill containing instructions and required tools. Requires local approval.", new { type = "object", properties = new { name = new { type = "string" }, description = new { type = "string" }, instructions = new { type = "string" }, required_tools = new { type = "array", items = new { type = "string" } } }, required = new[] { "name", "instructions" } }),
+        new("set_agent_skill_enabled", "skills", true, "Enable or disable an installed local skill.", new { type = "object", properties = new { id = new { type = "string" }, enabled = new { type = "boolean" } }, required = new[] { "id", "enabled" } }),
+        new("discover_installed_apps", "app", false, "Discover installed Windows applications from uninstall registries, including package name, publisher, and version.", new { type = "object", properties = new { limit = new { type = "integer" } } }),
+        new("integrate_app", "app", true, "Save an approved app integration profile for later launch and UI targeting. The executable must remain in the Allowed Apps matrix.", new { type = "object", properties = new { display_name = new { type = "string" }, executable = new { type = "string" }, launch_arguments = new { type = "string" }, window_hint = new { type = "string" } }, required = new[] { "display_name", "executable" } }),
+        new("install_package", "package", true, "Install an exact Windows package ID through winget. Requires package-install, shell permission, and local approval.", new { type = "object", properties = new { package_id = new { type = "string" } }, required = new[] { "package_id" } }),
     };
 
     public DeviceAgentRuntimeService(NativeToolExecutor executor)
@@ -178,6 +185,7 @@ public sealed class DeviceAgentRuntimeService : IDisposable
             "list_drives" or "get_drives" or "list_directory" or "browse_pc" or "read_pc_file" or "write_pc_file" => "fullpc",
 
             "run_shell" or "desktop_execute_command" or "run_powershell" or "powershell" => "shell",
+            "install_package" => "package",
 
             "kill_process" or "stop_process" => "kill",
 
@@ -195,6 +203,7 @@ public sealed class DeviceAgentRuntimeService : IDisposable
             "workspace" => fn.AllowWorkspaceFiles,
             "fullpc" => fn.AllowFullPcFilesAndDrives,
             "shell" => fn.AllowShellAndPowerShell,
+            "package" => config.Policy.AllowPackageInstall && config.Policy.AllowShell && fn.AllowShellAndPowerShell,
             "kill" => fn.AllowProcessTermination,
             _ => true,
         };
@@ -239,6 +248,10 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         sb.AppendLine("- You are an AUTONOMOUS WINDOWS DESKTOP OPERATOR with real, live tools on this PC — NEVER act like a passive text chatbot.");
         sb.AppendLine("- NEVER tell the user 'I cannot interact with your screen' or give manual instructions when you have tools to perform the task directly.");
         sb.AppendLine("- ALWAYS execute the user's request by calling your tools step-by-step until the task is actually finished on this PC.");
+        sb.AppendLine("- Work like a careful human operator: (1) inspect current state, (2) form a short plan, (3) act through the smallest safe tool, (4) wait for UI settlement, (5) verify with a fresh observation, and (6) record the outcome.");
+        sb.AppendLine("- For multi-step application tasks, prefer accessibility snapshots/find actions before coordinate clicking. Refresh stale refs, retry a failed action once with a different observation method, then stop and report the blocker rather than looping.");
+        sb.AppendLine("- Before package installation, skill installation, account integration, publishing, purchasing, or changing OS-level settings, request local approval through the normal mutating-tool confirmation.");
+        sb.AppendLine("- Never invent success. A task is complete only after a fresh screen, file, process, app, or network observation confirms the intended result.");
         sb.AppendLine("- For clicking buttons/links in browsers (Chrome/Edge) or any app: use click_text_ocr(text='Sign In') directly (supports multi-word phrases with human-like mouse glide & click!), or call ocr_screen(query='Sign In') to get exact pixel coordinates and click with mouse_click(x, y).");
         sb.AppendLine("- For drawing tasks (e.g. 'draw a car'): call desktop_open_application(app='mspaint.exe'), then desktop_wait(ms=1500), then maximize_window(title='Paint'), then get_screen_size(), then mouse_draw_path(shapes=[...], strokes=[...]) using crisp geometric shapes (circle for wheels/hubcaps, rect/strokes for car body, roof, windows, headlights, road) inside the Paint canvas (x=220..1050, y=240..620), and finally capture_desktop_screenshot() to show the result.");
         sb.AppendLine("- Tool Invocation Format: Prefer native function/tool calling. If your model does not emit native tool_calls, output one or more blocks in this exact format:");
@@ -254,6 +267,13 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         if (!string.IsNullOrWhiteSpace(memBlock))
         {
             sb.AppendLine(memBlock);
+        }
+        var skillsBlock = AgentSkillService.BuildPromptBlock(config);
+        if (!string.IsNullOrWhiteSpace(skillsBlock))
+        {
+            sb.AppendLine("Installed Agent Skills:");
+            sb.AppendLine(skillsBlock);
+            sb.AppendLine();
         }
         sb.AppendLine("Allowed Device Functions: " + (enabled.Count > 0 ? string.Join(", ", enabled) : "NONE"));
         if (disallowed.Count > 0)
@@ -318,6 +338,7 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         Action<string>? onProgress = null,
         string? attachedImageBase64 = null)
     {
+        _seenToolCalls.Clear();
         var agent = config.DeviceAgent ?? new DeviceAgentSettings();
         var provider = (agent.Provider ?? "openai").Trim().ToLowerInvariant();
         var baseUrl = string.IsNullOrWhiteSpace(agent.BaseUrl)
@@ -747,6 +768,16 @@ public sealed class DeviceAgentRuntimeService : IDisposable
         if (!IsToolAllowed(toolName, config, out var denyReason))
         {
             return (JsonSerializer.Serialize(new { error = denyReason, blocked_by = "agent_settings" }), null);
+        }
+
+        var callSignature = toolName + "|" + argsJson.Trim();
+        if (!_seenToolCalls.Add(callSignature))
+        {
+            return (JsonSerializer.Serialize(new
+            {
+                error = $"Duplicate call for '{toolName}' was stopped to prevent an execution loop. Inspect the prior result and use a different action or observation.",
+                blocked_by = "loop_guard",
+            }), null);
         }
 
         if (agent.ConfirmMutatingFunctions && IsToolMutating(toolName) && confirmMutatingToolAsync is not null)

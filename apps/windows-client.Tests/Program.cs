@@ -97,6 +97,51 @@ await RunTest("NamedPipeBridge: protected runtime config keeps tokens off proces
     return Task.CompletedTask;
 });
 
+await RunTest("Agent skills: install, activate, and validate required tools", () =>
+{
+    var tempPath = Path.Combine(Path.GetTempPath(), $"aib-skills-{Guid.NewGuid():N}.json");
+    try
+    {
+        var skill = AgentSkillService.Install(
+            "Windows browser operator",
+            "Operate approved browsers safely.",
+            "Inspect the page, act on the intended control, then verify the result.",
+            new[] { "desktop_a11y_snapshot", "desktop_a11y_act" },
+            tempPath);
+        Assert(skill.Enabled && skill.Id == "windows-browser-operator", "Skill installation failed");
+        var loaded = AgentSkillService.Load(tempPath);
+        Assert(loaded.Count == 1 && loaded[0].Instructions.Contains("verify", StringComparison.OrdinalIgnoreCase), "Skill persistence failed");
+        try
+        {
+            AgentSkillService.Install("", "", "");
+            Assert(false, "Invalid skill should be rejected");
+        }
+        catch (ArgumentException) { }
+    }
+    finally
+    {
+        try { File.Delete(tempPath); } catch { }
+    }
+    return Task.CompletedTask;
+});
+
+await RunTest("Agent apps: integrations and package installs honor policy", async () =>
+{
+    try
+    {
+        AgentAppService.Integrate("unsafe", @"C:\Windows\System32\cmd.exe", null, null);
+        Assert(false, "Arbitrary path integration should be rejected");
+    }
+    catch (ArgumentException) { }
+
+    try
+    {
+        await AgentAppService.InstallPackageAsync(new AgentGuiConfig(), "Microsoft.VisualStudioCode", CancellationToken.None);
+        Assert(false, "Package install must require explicit policy");
+    }
+    catch (UnauthorizedAccessException) { }
+});
+
 // 2. NamedPipeBridge HMAC signing & 64KB limit
 await RunTest("NamedPipeBridge: SignEnvelope produces valid JSON + HMAC", () =>
 {
