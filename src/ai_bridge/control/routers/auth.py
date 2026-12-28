@@ -11,10 +11,11 @@ import os
 import secrets
 import uuid
 
-from fastapi import APIRouter, Body, Header, HTTPException
+from fastapi import APIRouter, Body, Header, HTTPException, Request
 
 from .. import auth as authmod
 from .. import db as dbmod
+from .. import revyl_auth as revyl_authmod
 from ..app import _DUMMY_HASH, _DUMMY_SALT, LoginIn, StreamTicketIn, UserIn
 from ..csrf import generate_csrf_token
 from ._context import ControlContext
@@ -60,6 +61,54 @@ def create_auth_router(ctx: ControlContext) -> APIRouter:
         conn.commit()
         audit(user["username"], "", "login", {}, "allowed")
         return {"session_token": session_token, "username": user["username"], "role": user["role"], "tenant": _row_tenant(user), "expires_at": expires}
+
+    @router.post("/api/auth/revyl/sign-in")
+    def revyl_sign_in(request: Request, body: dict = Body(default={})):
+        if not revyl_authmod.is_revyl_sign_in_enabled():
+            raise HTTPException(status_code=404, detail="Revyl sign-in is unavailable.")
+        code = body.get("code") if isinstance(body, dict) else None
+        origin = request.headers.get("origin", "")
+        if not isinstance(code, str) or not code or len(code) > 4096 or not origin:
+            raise HTTPException(status_code=401, detail="Invalid or expired Revyl sign-in code.")
+
+        try:
+            claims = revyl_authmod.verify_revyl_sign_in_code(
+                code,
+                os.environ["REVYL_SIGN_IN_SECRET"],
+                origin,
+            )
+        except revyl_authmod.RevylSignInCodeError as exc:
+            raise HTTPException(status_code=401, detail="Invalid or expired Revyl sign-in code.") from exc
+
+        username = os.environ["REVYL_TEST_USERNAME"].strip()
+        with conn.transaction():
+            user = conn.execute(
+                "SELECT * FROM users WHERE username=? AND disabled=0",
+                (username,),
+            ).fetchone()
+            if user is None or user["role"] != "viewer":
+                raise HTTPException(status_code=403, detail="Configured Revyl test user must be an enabled viewer.")
+
+            now = dbmod.now()
+            if not revyl_authmod.consume_jti(conn, claims["jti"], claims["exp"], now):
+                raise HTTPException(status_code=401, detail="Invalid or expired Revyl sign-in code.")
+
+            session_token = secrets.token_urlsafe(32)
+            expires = now + 8 * 3600
+            tenant = _row_tenant(user)
+            conn.execute(
+                "INSERT INTO sessions (token_hash, username, role, tenant, expires_at, created_at) VALUES (?,?,?,?,?,?)",
+                (dbmod.hash_token(session_token), username, "viewer", tenant, expires, now),
+            )
+            audit(username, "", "revyl_sign_in", {"method": "revyl_web"}, "allowed")
+
+        return {
+            "session_token": session_token,
+            "username": username,
+            "role": "viewer",
+            "tenant": tenant,
+            "expires_at": expires,
+        }
 
     @router.get("/api/auth/me")
     def me(x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):

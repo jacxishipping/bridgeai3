@@ -279,6 +279,33 @@ export class ApiClient {
     return session;
   }
 
+  async exchangeRevylSignInCode(controlUrl: string, code: string): Promise<AuthSession> {
+    const baseUrl = normalizeBaseUrl(controlUrl);
+    if (!baseUrl) {
+      throw new Error("A Control Plane URL is required for Revyl sign-in.");
+    }
+    const res = await this.request<{
+      session_token: string;
+      username: string;
+      role: string;
+      tenant: string;
+    }>("/api/auth/revyl/sign-in", {
+      method: "POST",
+      baseUrlOverride: baseUrl,
+      body: JSON.stringify({ code }),
+    });
+    const session: AuthSession = {
+      mode: "session",
+      token: res.session_token,
+      username: res.username,
+      role: res.role,
+      tenant: res.tenant || "default",
+      controlUrl: baseUrl,
+    };
+    this.setSession(session);
+    return session;
+  }
+
   async isOidcConfigured(controlUrl = ""): Promise<boolean> {
     try {
       const res = await this.request<{ enabled: boolean }>("/api/auth/oidc/configured", {

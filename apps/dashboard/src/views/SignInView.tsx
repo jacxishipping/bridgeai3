@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ShieldCheck, Sun, Moon, Wifi } from "lucide-react";
 import type { ApiClient } from "../api";
 import type { AuthSession, ThemeMode } from "../types";
@@ -18,7 +18,7 @@ export function SignInView({
   onToast: (msg: string) => void;
 }) {
   const [authTab, setAuthTab] = useState<"credentials" | "token">("credentials");
-  const [controlUrl, setControlUrl] = useState("");
+  const [controlUrl, setControlUrl] = useState(import.meta.env.VITE_API_URL ?? "");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [adminToken, setAdminToken] = useState("");
@@ -26,10 +26,37 @@ export function SignInView({
   const [error, setError] = useState("");
   const [probe, setProbe] = useState<{ ok: boolean; ms?: number; text: string } | null>(null);
   const [oidcEnabled, setOidcEnabled] = useState(false);
+  const revylSignInStarted = useRef(false);
 
   useEffect(() => {
     void api.isOidcConfigured(controlUrl).then(setOidcEnabled);
   }, [api, controlUrl]);
+
+  useEffect(() => {
+    if (window.location.pathname !== "/revyl-login" || revylSignInStarted.current) return;
+    revylSignInStarted.current = true;
+
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("code");
+    window.history.replaceState({}, document.title, url.pathname);
+    if (!code) {
+      setError("Missing Revyl sign-in code.");
+      return;
+    }
+
+    setBusy(true);
+    void api
+      .exchangeRevylSignInCode(controlUrl, code)
+      .then((session) => {
+        window.history.replaceState({}, document.title, "/");
+        onSignedIn(session);
+        onToast("Signed in via Revyl");
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : "Revyl sign-in failed");
+      })
+      .finally(() => setBusy(false));
+  }, [api, controlUrl, onSignedIn, onToast]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

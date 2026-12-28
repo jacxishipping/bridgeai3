@@ -967,6 +967,10 @@ def create_app(
         _prodready_cors.env_public_base_url() or "",
         os.environ.get("AI_BRIDGE_DASHBOARD_URL", ""),
     ]
+    from . import revyl_auth as _revyl_auth
+
+    if _revyl_auth.is_revyl_sign_in_enabled():
+        allowed_origins.append(_revyl_auth.REVYL_APP_ORIGIN)
     for origin in os.environ.get("AI_BRIDGE_CORS_ORIGINS", "").split(","):
         allowed_origins.append(origin.strip())
     allowed_origins = [o for o in dict.fromkeys(allowed_origins) if o]
@@ -2477,7 +2481,7 @@ def create_app(
 
         client_ip = request.client.host if request.client else "anon"
         path = request.url.path
-        if path in ("/api/auth/login", "/api/auth/oidc/login", "/api/auth/oidc/callback", "/api/auth/oidc/exchange", "/api/connectors/m365/callback", "/api/mcp/oauth/callback"):
+        if path in ("/api/auth/login", "/api/auth/revyl/sign-in", "/api/auth/oidc/login", "/api/auth/oidc/callback", "/api/auth/oidc/exchange", "/api/connectors/m365/callback", "/api/mcp/oauth/callback"):
             key = f"auth:{client_ip}"
             limit = 30
         else:
