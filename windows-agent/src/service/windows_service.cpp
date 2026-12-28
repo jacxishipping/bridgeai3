@@ -463,15 +463,14 @@ void HandleDesktopClient(HANDLE hPipe, aibridge::monitoring::WindowsSystemMonito
             if (fps > 60) fps = 60;
             if (bitrate < 250) bitrate = 250;
             if (bitrate > 50000) bitrate = 50000;
-            if (session_id.empty() || g_control_url.empty() || g_device_token.empty()) {
+            if (session_id.empty() || g_control_url.empty() || g_device_token.empty() || g_config_path.empty()) {
                 aibridge::security::SecureNamedPipe::SendAuthenticatedMessage(
                     hPipe, "ERROR",
-                    "{\"error\":\"webrtc_start_missing_args\",\"need\":\"session_id,control_url,device_token\"}",
+                    "{\"error\":\"webrtc_start_missing_args\",\"need\":\"session_id,protected_config\"}",
                     pipe_secret);
             } else {
                 std::ostringstream args;
-                args << "--control-url \"" << g_control_url << "\""
-                     << " --device-token \"" << g_device_token << "\""
+                args << "--config \"" << g_config_path << "\""
                      << " --session-id \"" << session_id << "\""
                      << " --monitor " << monitor_index
                      << " --fps " << fps

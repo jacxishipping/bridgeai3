@@ -169,7 +169,7 @@ public partial class MainWindow : Window
 
         var screenshotDir = _config.ScreenshotDirectory;
         _executor = new NativeToolExecutor(_monitor, screenshotDir);
-        _client = new ControlPlaneClient(_monitor, _executor);
+        _client = new ControlPlaneClient(_monitor, _executor, _config);
         _agentRuntime = new DeviceAgentRuntimeService(_executor);
 
         _client.LogMessage += (level, msg) => Dispatcher.Invoke(() => AppendLog(level, msg));
@@ -332,12 +332,28 @@ public partial class MainWindow : Window
         NamedPipeBridge.ActiveHmacSecret = NamedPipeBridge.RequireHmacSecret(hmac);
         CppNativeBridge.SyncInputPermissions(_config.Policy.AllowDesktopControl, _config.Policy.AllowClipboard);
         var cppCfg = _config.CppAgent;
-        _ = Task.Run(() => NamedPipeBridge.EnsureCppSupervisorRunning(
-            NamedPipeBridge.ActivePipeName,
-            NamedPipeBridge.ActiveHmacSecret,
-            _config.ControlUrl,
-            _deviceToken,
-            cppCfg));
+        bool supervisorWasRunning = NamedPipeBridge.IsDesktopAgentAvailable(NamedPipeBridge.ActivePipeName);
+        _ = Task.Run(() =>
+        {
+            if (supervisorWasRunning)
+            {
+                NamedPipeBridge.RestartCppSupervisor(
+                    NamedPipeBridge.ActivePipeName,
+                    NamedPipeBridge.ActiveHmacSecret,
+                    _config.ControlUrl,
+                    _deviceToken,
+                    cppCfg);
+            }
+            else
+            {
+                NamedPipeBridge.EnsureCppSupervisorRunning(
+                    NamedPipeBridge.ActivePipeName,
+                    NamedPipeBridge.ActiveHmacSecret,
+                    _config.ControlUrl,
+                    _deviceToken,
+                    cppCfg);
+            }
+        });
 
         _monitorTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_config.MonitorIntervalMs, 500, 5000));
         if (_config.AutoRefreshMonitor)
@@ -1700,6 +1716,7 @@ public partial class MainWindow : Window
         _deviceToken = deviceToken;
         _configService.SaveConfig(_config);
         _configService.SaveToken(deviceToken);
+        ApplyRuntimeSettings();
         LoadConfigIntoUi();
 
         SignInPasswordBox.Password = "";
@@ -1753,6 +1770,7 @@ public partial class MainWindow : Window
         _deviceToken = deviceToken;
         _configService.SaveConfig(_config);
         _configService.SaveToken(deviceToken);
+        ApplyRuntimeSettings();
         LoadConfigIntoUi();
 
         EnrollModalOverlay.Visibility = Visibility.Collapsed;
@@ -1844,6 +1862,7 @@ public partial class MainWindow : Window
         {
             _deviceToken = newTok;
             _configService.SaveToken(newTok);
+            ApplyRuntimeSettings();
             LoadSettingsIntoUi();
             AppendLog("ok", "Device token rotated and sealed with DPAPI.");
             ShowToast("DPAPI token rotated");
@@ -2548,6 +2567,7 @@ public partial class MainWindow : Window
         _config.SignedInUser = string.Empty;
         _configService.ClearToken();
         _configService.SaveConfig(_config);
+        ApplyRuntimeSettings();
         LoadConfigIntoUi();
         AppendLog("warn", "Signed out and cleared DPAPI device token.");
         ShowToast("Signed out");

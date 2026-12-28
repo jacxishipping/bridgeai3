@@ -1516,7 +1516,8 @@ public sealed class NativeToolExecutor
                 var iceMonitor = new SystemMonitorService();
                 using var iceClient = new ControlPlaneClient(
                     iceMonitor,
-                    new NativeToolExecutor(iceMonitor, Path.GetTempPath()));
+                    new NativeToolExecutor(iceMonitor, Path.GetTempPath()),
+                    config);
                 var (iceOk, ice, _) = await iceClient.FetchIceServersAsync(config.ControlUrl, token, ct: ct);
                 if (iceOk && ControlPlaneClient.TryExtractTurnSettings(ice, out var turnUrl, out var turnUser, out var turnCred))
                 {

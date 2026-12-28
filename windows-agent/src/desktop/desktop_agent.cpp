@@ -192,6 +192,11 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         device_token = unsealed;
+        if (!aibridge::security::DpapiSecretStore::UnsealIfSealed(turn_credential, unsealed)) {
+            std::cerr << "[AI Bridge] FATAL: could not DPAPI-unseal turn_credential; refusing to run.\n";
+            return 1;
+        }
+        turn_credential = unsealed;
         if (!aibridge::security::DpapiSecretStore::UnsealIfSealed(pipe_secret, unsealed)) {
             if (!session_id.empty() && !control_url.empty() && !device_token.empty()) {
                 std::cerr << "[AI Bridge] WARNING: could not DPAPI-unseal pipe_secret; "

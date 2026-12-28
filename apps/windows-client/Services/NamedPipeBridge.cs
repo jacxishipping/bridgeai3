@@ -75,25 +75,23 @@ public static class NamedPipeBridge
     {
         int clampedFps = Math.Clamp(fps, 1, 60);
         int clampedKbps = Math.Clamp(bitrateKbps, 250, 50_000);
+        _ = deviceToken;
         var parts = new System.Collections.Generic.List<string>
         {
             $"--monitor {Math.Max(0, monitorIndex)}",
             $"--fps {clampedFps}",
             $"--bitrate-kbps {clampedKbps}",
         };
-        if (!string.IsNullOrWhiteSpace(controlUrl))
+        bool hasProtectedConfig = !string.IsNullOrWhiteSpace(configPath) && File.Exists(configPath);
+        if (!string.IsNullOrWhiteSpace(controlUrl) && !hasProtectedConfig)
         {
             parts.Add($"--control-url \"{controlUrl.Trim()}\"");
-        }
-        if (!string.IsNullOrWhiteSpace(deviceToken))
-        {
-            parts.Add($"--device-token \"{deviceToken.Trim()}\"");
         }
         if (!string.IsNullOrWhiteSpace(sessionId))
         {
             parts.Add($"--session-id \"{sessionId.Trim()}\"");
         }
-        if (!string.IsNullOrWhiteSpace(configPath) && File.Exists(configPath))
+        if (hasProtectedConfig)
         {
             parts.Add($"--config \"{configPath}\"");
         }
@@ -120,11 +118,12 @@ public static class NamedPipeBridge
             {
                 var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 var cfgDir = Path.Combine(home, ".ai-bridge");
-                // Prefer sealed runtime JSON (DPAPI + \\uXXXX extract fixed);
-                // fall back to plaintext companion when sealed is missing.
-                var plainCfg = Path.Combine(cfgDir, "cpp_service_runtime.plain.json");
                 var sealedCfg = Path.Combine(cfgDir, "cpp_service_runtime.json");
-                var cfgPath = File.Exists(sealedCfg) ? sealedCfg : (File.Exists(plainCfg) ? plainCfg : null);
+                var cfgPath = File.Exists(sealedCfg) ? sealedCfg : null;
+                if (cfgPath is null)
+                {
+                    return (false, "Protected C++ runtime configuration is missing; refusing to expose the device token in process arguments.");
+                }
                 var args = BuildCppWebRtcArguments(controlUrl, deviceToken, sessionId, monitorIndex, fps, bitrateKbps, cfgPath);
                 var psi = new ProcessStartInfo
                 {
@@ -264,6 +263,18 @@ public static class NamedPipeBridge
         var cfgDir = Path.Combine(home, ".ai-bridge");
         Directory.CreateDirectory(cfgDir);
         var cfgPath = Path.Combine(cfgDir, "cpp_service_runtime.json");
+        var legacyPlainPath = Path.Combine(cfgDir, "cpp_service_runtime.plain.json");
+        try
+        {
+            if (File.Exists(legacyPlainPath))
+            {
+                File.Delete(legacyPlainPath);
+            }
+        }
+        catch
+        {
+            // A stale legacy file must not prevent the protected runtime from starting.
+        }
         var desktopExe = FindCppExecutable("ai_bridge_desktop.exe") ?? "";
         WriteRuntimeConfig(
             cfgPath,
@@ -736,6 +747,7 @@ public static class NamedPipeBridge
         // Seal secrets for on-disk config (idempotent if already aib-dpapi-v1:).
         var sealedSecret = SealIfNeeded(secret);
         var sealedToken = string.IsNullOrWhiteSpace(deviceToken) ? "" : SealIfNeeded(deviceToken);
+        var sealedTurnCredential = string.IsNullOrWhiteSpace(turnCred) ? "" : SealIfNeeded(turnCred);
         var pipeName = $@"\\.\pipe\{targetPipe}";
         // UnsafeRelaxedJsonEscaping keeps '+' '/' in DPAPI base64 as literals.
         // The default encoder emits \\u002B which older C++ extractors corrupted.
@@ -753,7 +765,7 @@ public static class NamedPipeBridge
             desktop_agent_path = desktopExe,
             turn_url = turnUrl,
             turn_username = turnUser,
-            turn_credential = turnCred,
+            turn_credential = sealedTurnCredential,
             target_fps = fps,
             bitrate_kbps = kbps,
             keyframe_interval_sec = keyframe,
@@ -765,41 +777,17 @@ public static class NamedPipeBridge
         }, jsonOpts);
         File.WriteAllText(cfgPath, cfgJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        // Companion plaintext config for operators / fallback launches.
-        // ACL is left to the user profile directory permissions.
-        var plainPath = Path.Combine(
-            Path.GetDirectoryName(cfgPath) ?? "",
-            "cpp_service_runtime.plain.json");
-        if (!string.IsNullOrEmpty(plainPath))
+        var legacyPath = Path.Combine(Path.GetDirectoryName(cfgPath) ?? "", "cpp_service_runtime.plain.json");
+        try
         {
-            var plainSecret = secret.StartsWith(DpapiTokenStore.DpapiMagic, StringComparison.Ordinal)
-                ? DpapiTokenStore.UnsealToken(secret)
-                : secret;
-            var plainToken = string.IsNullOrWhiteSpace(deviceToken)
-                ? ""
-                : (deviceToken.StartsWith(DpapiTokenStore.DpapiMagic, StringComparison.Ordinal)
-                    ? DpapiTokenStore.UnsealToken(deviceToken)
-                    : deviceToken);
-            var plainJson = JsonSerializer.Serialize(new
+            if (File.Exists(legacyPath))
             {
-                pipe_name = pipeName,
-                pipe_secret = plainSecret,
-                control_url = controlUrl ?? "",
-                device_token = plainToken,
-                desktop_agent_path = desktopExe,
-                turn_url = turnUrl,
-                turn_username = turnUser,
-                turn_credential = turnCred,
-                target_fps = fps,
-                bitrate_kbps = kbps,
-                keyframe_interval_sec = keyframe,
-                prefer_dxgi = preferDxgi,
-                prefer_hardware_h264 = preferHw,
-                adaptive_bitrate = adaptive,
-                allow_desktop_control = allowDesktopControl,
-                allow_clipboard = allowClipboard,
-            }, jsonOpts);
-            File.WriteAllText(plainPath, plainJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.Delete(legacyPath);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup; the protected file is always the one consumed.
         }
     }
 

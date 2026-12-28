@@ -24,6 +24,8 @@ public sealed class ConfigService
     public string TokenFile { get; }
     public string PipeHmacSecretFile { get; }
     public string AgentApiKeyFile { get; }
+    public string TurnCredentialFile { get; }
+    public string ClientCertPasswordFile { get; }
     public string TaskHistoryFile { get; }
     public string PolicyAuditFile { get; }
     public string LogDir { get; }
@@ -31,14 +33,16 @@ public sealed class ConfigService
     public string DefaultScreenshotDir { get; }
     private readonly object _logLock = new();
 
-    public ConfigService()
+    public ConfigService(string? configDirectory = null)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        ConfigDir = Path.Combine(home, ".ai-bridge");
+        ConfigDir = configDirectory ?? Path.Combine(home, ".ai-bridge");
         ConfigFile = Path.Combine(ConfigDir, "agent_gui.json");
         TokenFile = Path.Combine(ConfigDir, "device.token");
         PipeHmacSecretFile = Path.Combine(ConfigDir, "pipe_hmac.token");
         AgentApiKeyFile = Path.Combine(ConfigDir, "agent_api.token");
+        TurnCredentialFile = Path.Combine(ConfigDir, "turn_credential.token");
+        ClientCertPasswordFile = Path.Combine(ConfigDir, "client_cert_password.token");
         TaskHistoryFile = Path.Combine(ConfigDir, "task_history.json");
         PolicyAuditFile = Path.Combine(ConfigDir, "policy_audit.json");
         LogDir = Path.Combine(ConfigDir, "logs");
@@ -82,6 +86,18 @@ public sealed class ConfigService
                     {
                         cfg.TenantId = "default";
                     }
+                    bool migratedSecrets =
+                        !string.IsNullOrWhiteSpace(cfg.ClientCertPassword) ||
+                        !string.IsNullOrWhiteSpace(cfg.CppAgent?.TurnCredential);
+                    var persistedClientCertPassword = cfg.ClientCertPassword;
+                    var persistedTurnCredential = cfg.CppAgent?.TurnCredential ?? "";
+                    cfg.ClientCertPassword = LoadSensitiveValue(ClientCertPasswordFile, persistedClientCertPassword);
+                    cfg.CppAgent ??= new CppAgentSettings();
+                    cfg.CppAgent.TurnCredential = LoadSensitiveValue(TurnCredentialFile, persistedTurnCredential);
+                    if (migratedSecrets)
+                    {
+                        SaveConfig(cfg);
+                    }
                     return cfg;
                 }
             }
@@ -91,19 +107,31 @@ public sealed class ConfigService
             // Fall back to defaults on corrupt config
         }
 
-        return new AgentGuiConfig
+        var defaults = new AgentGuiConfig
         {
             Workspace = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 "ai-bridge-workspace"),
             ScreenshotDirectory = DefaultScreenshotDir,
         };
+        defaults.ClientCertPassword = LoadSensitiveValue(ClientCertPasswordFile);
+        defaults.CppAgent.TurnCredential = LoadSensitiveValue(TurnCredentialFile);
+        return defaults;
     }
 
     public void SaveConfig(AgentGuiConfig config)
     {
         Directory.CreateDirectory(ConfigDir);
-        var json = JsonSerializer.Serialize(config, JsonOpts);
+        SaveSensitiveValue(TurnCredentialFile, config.CppAgent?.TurnCredential);
+        SaveSensitiveValue(ClientCertPasswordFile, config.ClientCertPassword);
+
+        var jsonWithSecrets = JsonSerializer.Serialize(config, JsonOpts);
+        var persisted = JsonSerializer.Deserialize<AgentGuiConfig>(jsonWithSecrets, JsonOpts)
+            ?? throw new InvalidDataException("Unable to copy AI Bridge configuration.");
+        persisted.ClientCertPassword = "";
+        persisted.CppAgent ??= new CppAgentSettings();
+        persisted.CppAgent.TurnCredential = "";
+        var json = JsonSerializer.Serialize(persisted, JsonOpts);
         var tmp = ConfigFile + ".tmp";
         File.WriteAllText(tmp, json);
         File.Move(tmp, ConfigFile, overwrite: true);
@@ -159,6 +187,39 @@ public sealed class ConfigService
             return;
         }
         DpapiTokenStore.SaveTokenFile(AgentApiKeyFile, apiKey.Trim());
+    }
+
+    private static string LoadSensitiveValue(string path, string legacyValue = "")
+    {
+        try
+        {
+            var stored = DpapiTokenStore.LoadTokenFile(path);
+            if (!string.IsNullOrWhiteSpace(stored))
+            {
+                return stored;
+            }
+        }
+        catch
+        {
+            return "";
+        }
+
+        if (!string.IsNullOrWhiteSpace(legacyValue))
+        {
+            SaveSensitiveValue(path, legacyValue);
+            return legacyValue;
+        }
+        return "";
+    }
+
+    private static void SaveSensitiveValue(string path, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            return;
+        }
+        DpapiTokenStore.SaveTokenFile(path, value.Trim());
     }
 
     public List<TaskHistoryRecord> LoadTaskHistory()

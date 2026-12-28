@@ -44,6 +44,59 @@ await RunTest("DpapiTokenStore: Seal -> Unseal round-trip", () =>
     return Task.CompletedTask;
 });
 
+await RunTest("ConfigService: persisted config keeps credentials DPAPI-only", () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"aib-config-test-{Guid.NewGuid():N}");
+    try
+    {
+        var svc = new ConfigService(tempDir);
+        var cfg = new AgentGuiConfig
+        {
+            ClientCertPassword = "certificate-password",
+            CppAgent = new CppAgentSettings { TurnCredential = "turn-credential" },
+        };
+        svc.SaveConfig(cfg);
+
+        var persisted = File.ReadAllText(svc.ConfigFile);
+        Assert(!persisted.Contains("certificate-password", StringComparison.Ordinal), "Client certificate password leaked into config JSON");
+        Assert(!persisted.Contains("turn-credential", StringComparison.Ordinal), "TURN credential leaked into config JSON");
+        Assert(File.ReadAllText(svc.ClientCertPasswordFile).StartsWith(DpapiTokenStore.DpapiMagic, StringComparison.Ordinal), "Client certificate password was not DPAPI sealed");
+        Assert(File.ReadAllText(svc.TurnCredentialFile).StartsWith(DpapiTokenStore.DpapiMagic, StringComparison.Ordinal), "TURN credential was not DPAPI sealed");
+
+        var loaded = svc.LoadConfig();
+        Assert(loaded.ClientCertPassword == "certificate-password", "Client certificate password did not reload from DPAPI");
+        Assert(loaded.CppAgent.TurnCredential == "turn-credential", "TURN credential did not reload from DPAPI");
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
+    return Task.CompletedTask;
+});
+
+await RunTest("NamedPipeBridge: protected runtime config keeps tokens off process arguments", () =>
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), $"aib-runtime-test-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempDir);
+    var configPath = Path.Combine(tempDir, "runtime.json");
+    File.WriteAllText(configPath, "{}");
+    try
+    {
+        var args = NamedPipeBridge.BuildCppWebRtcArguments(
+            "https://control.example",
+            "device-token-secret",
+            "session-1",
+            configPath: configPath);
+        Assert(!args.Contains("device-token-secret", StringComparison.Ordinal), "Device token leaked into process arguments");
+        Assert(args.Contains("--config", StringComparison.Ordinal), "Protected config path was not passed");
+    }
+    finally
+    {
+        try { Directory.Delete(tempDir, recursive: true); } catch { }
+    }
+    return Task.CompletedTask;
+});
+
 // 2. NamedPipeBridge HMAC signing & 64KB limit
 await RunTest("NamedPipeBridge: SignEnvelope produces valid JSON + HMAC", () =>
 {

@@ -44,7 +44,7 @@ public sealed class ControlPlaneClient : IDisposable
     public event Action<AgentPolicyConfig>? ServerPolicyReceived;
     public Func<string, string, string, Task<bool>>? LocalApprovalRequested;
 
-    public ControlPlaneClient(SystemMonitorService monitor, NativeToolExecutor executor)
+    public ControlPlaneClient(SystemMonitorService monitor, NativeToolExecutor executor, AgentGuiConfig? config = null)
     {
         _monitor = monitor;
         _executor = executor;
@@ -52,6 +52,11 @@ public sealed class ControlPlaneClient : IDisposable
         {
             ServerCertificateCustomValidationCallback = ValidateServerCertificate,
         };
+        var clientCertificate = TryLoadDeviceClientCertificate(config);
+        if (clientCertificate is not null)
+        {
+            handler.ClientCertificates.Add(clientCertificate);
+        }
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(120) };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("AI-Bridge-Windows-CSharp-Client/0.3.0");
     }
@@ -652,6 +657,11 @@ public sealed class ControlPlaneClient : IDisposable
                         (certificate is null ? null : X509CertificateLoader.LoadCertificate(certificate.GetRawCertData()));
                     return IsServerCertificateTrusted(new Uri(wsUrl), cert2, errors);
                 };
+                var clientCertificate = TryLoadDeviceClientCertificate(config);
+                if (clientCertificate is not null && wsUrl.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+                {
+                    ws.Options.ClientCertificates.Add(clientCertificate);
+                }
                 if (!string.IsNullOrWhiteSpace(config.TenantId))
                 {
                     ws.Options.SetRequestHeader("X-Tenant-ID", config.TenantId);
