@@ -19,6 +19,8 @@
 <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://unpkg.com" crossorigin>
+<link rel="preload" as="image" href="assets/node1-1920.webp" fetchpriority="high">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Figtree:wght@300..900&display=swap">
 <style>
 :root{
@@ -437,7 +439,8 @@ const C={
 const $=s=>document.querySelector(s),clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v,mix=(a,b,t)=>a+(b-a)*t,smooth=t=>t*t*(3-2*t);
 const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const small=Math.min(screen.width,screen.height)<700;
-const IW=small?1920:3072;
+const hiRes=Math.max(screen.width,screen.height)*(devicePixelRatio||1)>2200;
+const IW=small?1920:hiRes?3072:1920;
 const img=(u,w)=>u.replace(/\.png$/,'-'+(w<=900?900:w<=1920?1920:3072)+'.webp');
 
 /* ---------- GL ---------- */
@@ -478,23 +481,23 @@ function still(n,v){const k=n+'/'+v;if(stills[k])return stills[k];const N=C.node
   return s}
 function pump(busy){if(!upq.length||(busy&&upq[0].n!==near()))return;const j=upq.shift();j.s.tex=newTex();put(j.s.tex,j.b);j.b.close&&j.b.close();j.ok();dirty=true}
 
-/* ---------- film: every clip decoded once in a worker, kept as small JPEG frames ---------- */
-const FW=small?1120:1600,FH=small?630:900;
+/* ---------- film: every clip decoded once in a worker, kept as compact JPEG frames ---------- */
+const FW=small?960:1280,FH=small?540:720;
 const WORK=`onmessage=async e=>{const{url,W,H}=e.data;try{importScripts('https://unpkg.com/mp4box@0.5.2/dist/mp4box.all.min.js');
 const buf=await(await fetch(url)).arrayBuffer();buf.fileStart=0;const f=MP4Box.createFile();let tr,desc;const sm=[];
 f.onReady=i=>{tr=i.videoTracks[0];const en=f.getTrackById(tr.id).mdia.minf.stbl.stsd.entries[0],bx=en.avcC||en.hvcC||en.av1C||en.vpcC;const s=new DataStream(undefined,0,DataStream.BIG_ENDIAN);bx.write(s);desc=new Uint8Array(s.buffer,8);f.setExtractionOptions(tr.id,null,{nbSamples:1e5});f.start()};
 f.onSamples=(a,b,s)=>sm.push(...s);f.appendBuffer(buf);f.flush();
 const N=sm.length,cts=sm.map(s=>s.cts).sort((a,b)=>a-b),ix=new Map(cts.map((c,i)=>[Math.round(c*1e6/sm[0].timescale),i]));postMessage({n:N});
-const cv=new OffscreenCanvas(W,H),x=cv.getContext('2d',{alpha:false});x.imageSmoothingQuality='high';let chain=Promise.resolve(),pend=0;
-const d=new VideoDecoder({output:fr=>{pend++;const i=ix.get(fr.timestamp);chain=chain.then(async()=>{x.drawImage(fr,0,0,W,H);fr.close();const blob=await cv.convertToBlob({type:'image/jpeg',quality:.87});postMessage({i,blob});pend--})},error:er=>postMessage({err:''+er})});
+const cv=new OffscreenCanvas(W,H),x=cv.getContext('2d',{alpha:false});x.imageSmoothingQuality='medium';let chain=Promise.resolve(),pend=0;
+const d=new VideoDecoder({output:fr=>{pend++;const i=ix.get(fr.timestamp);chain=chain.then(async()=>{x.drawImage(fr,0,0,W,H);fr.close();const blob=await cv.convertToBlob({type:'image/jpeg',quality:.78});postMessage({i,blob});pend--})},error:er=>postMessage({err:''+er})});
 d.configure({codec:tr.codec,codedWidth:tr.video.width,codedHeight:tr.video.height,description:desc});
-for(const s of sm){while(pend>6||d.decodeQueueSize>8)await new Promise(r=>setTimeout(r,4));d.decode(new EncodedVideoChunk({type:s.is_sync?'key':'delta',timestamp:Math.round(s.cts*1e6/s.timescale),duration:Math.round(s.duration*1e6/s.timescale),data:s.data}))}
+for(const s of sm){while(pend>8||d.decodeQueueSize>12)await new Promise(r=>setTimeout(r,2));d.decode(new EncodedVideoChunk({type:s.is_sync?'key':'delta',timestamp:Math.round(s.cts*1e6/s.timescale),duration:Math.round(s.duration*1e6/s.timescale),data:s.data}))}
 await d.flush();await chain;postMessage({done:1})}catch(er){postMessage({err:''+er})}}`;
 const segs=C.clips.map(u=>({u,n:0,got:0,fr:[],st:0}));
 const canFilm=!reduce&&'VideoDecoder'in window&&'OffscreenCanvas'in window;
 const wurl=canFilm&&URL.createObjectURL(new Blob([WORK],{type:'text/javascript'}));
 let running=0;const order=[1,2,3,4,5,0];
-function next(){if(!canFilm||running>=2)return;const i=order.find(i=>segs[i].st===0);if(i===undefined)return;const s=segs[i];s.st=1;running++;
+function next(){if(!canFilm||running>=3)return;const i=order.find(i=>segs[i].st===0);if(i===undefined)return;const s=segs[i];s.st=1;running++;
   const w=new Worker(wurl);w.onmessage=e=>{const m=e.data;if(m.n)s.n=m.n;if(m.blob){s.fr[m.i]=m.blob;s.got++;dirty=true}if(m.done||m.err){if(m.err)console.warn('clip',i,m.err);s.st=m.done?2:3;w.terminate();running--;next()}};
   w.postMessage({url:new URL(s.u,location.href).href,W:FW,H:FH});next()}
 const prio=i=>{const k=order.indexOf(i);if(k>0){order.splice(k,1);order.unshift(i)}};
@@ -638,7 +641,9 @@ renderSim();
 const chips=$('#chips'),panel=$('#panel'),head=$('#head'),pinsEl=$('#pins'),hint=$('#hint');
 C.nodes.forEach((n,i)=>{if(i<2)return;const b=document.createElement('button');b.textContent=n.name;b.onclick=()=>{stopTour();SFX.tap();go(i)};n.chip=b;chips.append(b)});
 C.fx.forEach(f=>{const b=document.createElement('button');b.setAttribute('role','switch');b.setAttribute('aria-checked','true');b.innerHTML=`<span>${f.name}</span><i></i>`;b.onclick=()=>set(f.id,!on[f.id]);f.el=b;panel.append(b)});
-function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);SFX.sw(v);if(id==='shelf')stock();if(id==='oven')renderSim();dirty=true}
+function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);SFX.sw(v);
+  if(!v&&C.nodes[nodeNow].fx[id]){still(nodeNow,id);if(C.nodes[nodeNow].fx.lx)still(nodeNow,'lx')}
+  if(id==='shelf')stock();if(id==='oven')renderSim();dirty=true}
 document.querySelectorAll('.modes button[data-m]').forEach(b=>b.onclick=()=>{stopTour();const m=b.dataset.m;if(m==='walk'){if(pos<1.5||(tw&&tw.to<2))go(lastRoom)}else go(+m)});
 let lastRoom=2;$('#logo').onclick=e=>{e.preventDefault();stopTour();go(1)};
 /* Auto-Tour & Deep-Linkable Hash URLs */
@@ -795,9 +800,21 @@ let t0=0;function frame(now){const dt=Math.min(.05,(now-t0)/1000||.016);t0=now;c
 const veil=$('#veil'),bar=veil.firstElementChild;let vp=0;const prog=setInterval(()=>{vp+=(90-vp)*.06;bar.style.setProperty('--p',vp+'%')},50);
 const startNode=(()=>{const h=hashNode();return h>=0?h:1})();
 pos=startNode;nodeNow=startNode;if(startNode>1)lastRoom=startNode;
-still(startNode,'base').ready.then(()=>document.fonts.ready).then(()=>{clearInterval(prog);bar.style.setProperty('--p','100%');setTimeout(()=>veil.classList.add('go'),160);next();
-  const q=[];Object.keys(C.nodes[startNode].fx).forEach(f=>q.push([startNode,f]));for(const i of[1,2,3,4,5,6,0]){if(i===startNode)continue;q.push([i,'base']);Object.keys(C.nodes[i].fx).forEach(f=>q.push([i,f]))}
-  (async()=>{for(let i=0;i<q.length;i+=3)await Promise.all(q.slice(i,i+3).map(([n,f])=>still(n,f).ready))})()});
+/* Start decoding nearest walk clips immediately — don't wait for fonts or loader veil */
+if(startNode>0)prio(Math.min(startNode-1,segs.length-1));
+if(startNode<segs.length)prio(startNode);
+next();
+const fontGate=Promise.race([document.fonts.ready,new Promise(r=>setTimeout(r,450))]);
+still(startNode,'base').ready.then(()=>fontGate).then(()=>{clearInterval(prog);bar.style.setProperty('--p','100%');setTimeout(()=>veil.classList.add('go'),80);
+  /* Priority 1: all base room stills in parallel batches of 4 so jumping anywhere is instant */
+  const bases=[1,2,3,4,5,6,0].filter(i=>i!==startNode).map(i=>[i,'base']);
+  /* Priority 2: current room's switch layers, then remaining switch layers */
+  const fxq=[];Object.keys(C.nodes[startNode].fx).forEach(f=>fxq.push([startNode,f]));
+  for(const i of[1,2,3,4,5,6,0]){if(i===startNode)continue;Object.keys(C.nodes[i].fx).forEach(f=>fxq.push([i,f]))}
+  (async()=>{
+    for(let i=0;i<bases.length;i+=4)await Promise.all(bases.slice(i,i+4).map(([n,f])=>still(n,f).ready));
+    for(let i=0;i<fxq.length;i+=3)await Promise.all(fxq.slice(i,i+3).map(([n,f])=>still(n,f).ready));
+  })()});
 requestAnimationFrame(frame);
 window.__tour={go,set,segs,stills,get pos(){return pos},get settled(){return settled&&sharp===1},look};
 </script>
