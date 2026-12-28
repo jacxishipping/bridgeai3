@@ -142,6 +142,31 @@ await RunTest("Agent apps: integrations and package installs honor policy", asyn
     catch (UnauthorizedAccessException) { }
 });
 
+await RunTest("Agent planner: checkpoints persist and recover", () =>
+{
+    var path = Path.Combine(Path.GetTempPath(), $"aib-plan-{Guid.NewGuid():N}.json");
+    try
+    {
+        var plan = AgentPlanService.Create("Complete a Windows task", new[] { "Inspect state", "Execute safely", "Verify result" }, path);
+        AgentPlanService.Checkpoint(plan, 0, "completed", "state inspected", path);
+        var recovered = AgentPlanService.Load(path);
+        Assert(recovered is not null && recovered.CurrentStep == 1 && recovered.Steps[0].Status == "completed", "Plan checkpoint did not persist");
+    }
+    finally { try { File.Delete(path); } catch { } }
+    return Task.CompletedTask;
+});
+
+await RunTest("Human handoff and sandbox prevent unsafe automation", () =>
+{
+    var handoff = AgentHumanHandoffService.Inspect("Enter verification code and captcha to sign in.");
+    Assert(handoff.Required && !handoff.SafeInstruction.Contains("send", StringComparison.OrdinalIgnoreCase), "Sensitive screen was not handed back to user");
+    AgentWorkflowSandboxService.DryRun = true;
+    var simulated = AgentWorkflowSandboxService.Simulate("run_powershell", "{\"command\":\"Get-Process\"}", true, true);
+    Assert(simulated.Contains("\"dry_run\":true", StringComparison.Ordinal), "Dry-run did not simulate execution");
+    AgentWorkflowSandboxService.DryRun = false;
+    return Task.CompletedTask;
+});
+
 // 2. NamedPipeBridge HMAC signing & 64KB limit
 await RunTest("NamedPipeBridge: SignEnvelope produces valid JSON + HMAC", () =>
 {
