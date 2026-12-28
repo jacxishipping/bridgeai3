@@ -167,6 +167,42 @@ await RunTest("Human handoff and sandbox prevent unsafe automation", () =>
     return Task.CompletedTask;
 });
 
+await RunTest("Full computer operator prompt and skill are complete and safe", () =>
+{
+    var prompt = new AgentGuiConfig().DeviceAgent.SystemPrompt;
+    Assert(prompt.Contains("Inspect current state", StringComparison.Ordinal), "Prompt missing inspect-first rule");
+    Assert(prompt.Contains("human handoff", StringComparison.OrdinalIgnoreCase), "Prompt missing human handoff rule");
+    Assert(prompt.Contains("Never ask for, reveal", StringComparison.Ordinal), "Prompt missing credential protection");
+    Assert(prompt.Contains("Cannot be bypassed", StringComparison.OrdinalIgnoreCase), "Prompt missing mandatory policy language");
+    var path = Path.Combine(Path.GetTempPath(), $"aib-operator-skill-{Guid.NewGuid():N}.json");
+    try
+    {
+        var skill = AgentSkillService.InstallFullComputerOperatorSkill(path);
+        Assert(skill.Enabled && skill.RequiredTools.Contains("create_agent_plan"), "Full operator skill is not complete");
+    }
+    finally { try { File.Delete(path); } catch { } }
+    return Task.CompletedTask;
+});
+
+await RunTest("Agent skills: recover legacy single-object manifest", () =>
+{
+    var path = Path.Combine(Path.GetTempPath(), $"aib-legacy-skill-{Guid.NewGuid():N}.json");
+    try
+    {
+        File.WriteAllText(path, JsonSerializer.Serialize(new AgentSkill
+        {
+            Id = "legacy",
+            Name = "Legacy Skill",
+            Instructions = "Inspect and verify.",
+            Enabled = true,
+        }));
+        var recovered = AgentSkillService.Load(path);
+        Assert(recovered.Count == 1 && File.ReadAllText(path).TrimStart().StartsWith('['), "Legacy manifest was not repaired to an array");
+    }
+    finally { try { File.Delete(path); } catch { } }
+    return Task.CompletedTask;
+});
+
 // 2. NamedPipeBridge HMAC signing & 64KB limit
 await RunTest("NamedPipeBridge: SignEnvelope produces valid JSON + HMAC", () =>
 {

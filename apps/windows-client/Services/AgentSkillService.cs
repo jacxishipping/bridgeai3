@@ -32,7 +32,16 @@ public static class AgentSkillService
         if (!File.Exists(target)) return new List<AgentSkill>();
         try
         {
-            return JsonSerializer.Deserialize<List<AgentSkill>>(File.ReadAllText(target), JsonOptions) ?? new();
+            var json = File.ReadAllText(target);
+            if (json.TrimStart().StartsWith('['))
+            {
+                return JsonSerializer.Deserialize<List<AgentSkill>>(json, JsonOptions) ?? new();
+            }
+            var single = JsonSerializer.Deserialize<AgentSkill>(json, JsonOptions);
+            if (single is null) return new();
+            var recovered = new List<AgentSkill> { single };
+            Save(recovered, target);
+            return recovered;
         }
         catch (JsonException)
         {
@@ -86,6 +95,14 @@ public static class AgentSkillService
         Save(skills, path);
         return skill;
     }
+
+    public static AgentSkill InstallFullComputerOperatorSkill(string? path = null) =>
+        Install(
+            "Full Computer Operator",
+            "Policy-aware Windows desktop operator for applications, files, packages, integrations, verification, and recovery.",
+            AgentPromptLibrary.FullComputerSkillInstructions,
+            AgentPromptLibrary.FullComputerRequiredTools,
+            path);
 
     public static AgentSkill SetEnabled(string id, bool enabled)
     {

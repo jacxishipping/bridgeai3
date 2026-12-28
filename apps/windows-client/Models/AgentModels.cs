@@ -317,13 +317,10 @@ public sealed class DeviceAgentSettings
     public string AgentName { get; set; } = "Windows Copilot";
 
     [JsonPropertyName("instruction_name")]
-    public string InstructionName { get; set; } = "Default Windows Assistant";
+    public string InstructionName { get; set; } = Services.AgentPromptLibrary.FullComputerInstructionName;
 
     [JsonPropertyName("system_prompt")]
-    public string SystemPrompt { get; set; } =
-        "You are a dedicated Windows desktop AI assistant scoped strictly to this PC. " +
-        "Inspect active state before mutating windows, files, or running commands, keep answers concise, " +
-        "and strictly respect all device function permissions.";
+    public string SystemPrompt { get; set; } = Services.AgentPromptLibrary.FullComputerSystemPrompt;
 
     [JsonPropertyName("connection_mode")]
     public string ConnectionMode { get; set; } = "direct_or_local"; // direct_or_local | direct_api | control_plane | local_only
