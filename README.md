@@ -4,6 +4,7 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![.NET 9 WPF](https://img.shields.io/badge/.NET-9.0%20WPF-512BD4.svg)](apps/windows-client/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Live 3D Tour](https://img.shields.io/badge/Live%203D%20Tour-Walk%20the%20Control%20Plane-1B2A4A?style=flat)](https://jacxishipping.github.io/bridgeai3/)
 
 **AI Bridge** connects authorized AI assistants and coding agents (Claude, Codex, Gemini CLI, other Model Context Protocol clients, and ChatGPT via OAuth 2.1 Streamable HTTP) to Linux, Windows, and macOS computers their owners authorize them to control — through a single, policy-enforced, end-to-end audited control plane.
 
@@ -12,6 +13,15 @@
 
 > [!NOTE]
 > **Production readiness (23 Nov 2026):** local/lab **GO** · small controlled fleet **CONDITIONAL GO** (hosted/physical RC evidence still required) · public multi-tenant SaaS **NO-GO**. See [analysis/PRODUCTION_READINESS.md](analysis/PRODUCTION_READINESS.md), [docs/support-matrix.md](docs/support-matrix.md), and [docs/implementation-status.md](docs/implementation-status.md).
+
+---
+
+
+### Interactive 3D Control-Plane Walkthrough
+
+[![AI Bridge — Walk the Control Plane](https://jacxishipping.github.io/bridgeai3/assets/og-card.jpg)](https://jacxishipping.github.io/bridgeai3/)
+
+**[Launch the live 3D tour →](https://jacxishipping.github.io/bridgeai3/)** · Jump directly to [OAuth Gateway](https://jacxishipping.github.io/bridgeai3/#oauth-gateway) · [Agent Hub](https://jacxishipping.github.io/bridgeai3/#agent-hub) · [Host Fleet](https://jacxishipping.github.io/bridgeai3/#host-fleet) · [Policy Engine](https://jacxishipping.github.io/bridgeai3/#policy-engine) · [Audit Vault](https://jacxishipping.github.io/bridgeai3/#audit-vault)
 
 ---
 
