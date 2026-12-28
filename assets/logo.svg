@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3258"/>
+      <stop offset="100%" stop-color="#0F1829"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="14" y1="42" x2="50" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#F1D58A"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#7DD3FC" stroke-opacity=".28" stroke-width="1.5"/>
+  <!-- Outer suspension bridge span -->
+  <path d="M13 43C18.5 23 45.5 23 51 43" stroke="url(#arc)" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- Secondary telemetry deck -->
+  <path d="M15 43H49" stroke="#FBF8F1" stroke-opacity=".32" stroke-width="2" stroke-linecap="round"/>
+  <!-- Left AI Agent pier + 4-point agentic spark -->
+  <circle cx="15" cy="43" r="4.2" fill="#38BDF8"/>
+  <path d="M15 16L16.4 20.6L21 22L16.4 23.4L15 28L13.6 23.4L9 22L13.6 20.6Z" fill="#7DD3FC"/>
+  <!-- Right Authorized Host pier -->
+  <rect x="44.8" y="38.8" width="8.4" height="8.4" rx="2.4" fill="#F1D58A"/>
+  <!-- Central Hex Policy Gate -->
+  <polygon points="32,20.5 38.2,24.1 38.2,31.3 32,34.9 25.8,31.3 25.8,24.1" fill="#141C2B" stroke="#7DD3FC" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="32" cy="27.7" r="2.6" fill="#FBF8F1"/>
+</svg>
