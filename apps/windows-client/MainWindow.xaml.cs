@@ -32,6 +32,24 @@ public partial class MainWindow : Window
         public string Message { get; init; } = "";
     }
 
+    private void RefreshAgentPlanBanner()
+    {
+        if (AgPlanBanner is null) return;
+        var plan = AgentPlanService.Load();
+        if (plan is null || plan.Status == "completed")
+        {
+            AgPlanBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+        AgPlanBanner.Visibility = Visibility.Visible;
+        AgPlanGoalText.Text = plan.Goal;
+        AgPlanStatusText.Text = $"{plan.Status.ToUpperInvariant()} · {plan.Steps.Count(s => s.Status is "completed" or "skipped")}/{plan.Steps.Count}";
+        AgPlanProgress.Value = plan.Steps.Count == 0 ? 0 :
+            100.0 * plan.Steps.Count(s => s.Status is "completed" or "skipped") / plan.Steps.Count;
+        var current = plan.Steps.Skip(plan.CurrentStep).FirstOrDefault();
+        AgPlanStepText.Text = current is null ? "Waiting for final verification." : $"Next: {current.Description}";
+    }
+
     private readonly ConfigService _configService = new();
     private readonly SystemMonitorService _monitor = new();
     private readonly NativeToolExecutor _executor;
@@ -143,6 +161,7 @@ public partial class MainWindow : Window
         AgThreadsList.SelectedItem = _activeThread;
         AgMessagesList.ItemsSource = _activeThread.Messages;
         SyncChatStreamVisibility();
+        AgSandboxPill.Visibility = AgentWorkflowSandboxService.DryRun ? Visibility.Visible : Visibility.Collapsed;
 
         _config = _configService.LoadConfig();
         _deviceToken = _configService.LoadToken();
@@ -440,6 +459,14 @@ public partial class MainWindow : Window
             AgLeftRailCol.Width = new GridLength(228);
         if (AgShowChatsBtn is not null)
             AgShowChatsBtn.Visibility = AgLeftRailCol.Width.Value < 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (AgToolbarWrap is not null)
+        {
+            AgToolbarWrap.Margin = width < 1100 ? new Thickness(0, 0, 0, 2) : new Thickness(0);
+        }
+        if (AgSidePanel is not null)
+        {
+            AgSidePanel.Width = width < 1050 ? Math.Max(320, width - (compactSidebar ? 68 : 224) - 36) : 420;
+        }
 
         if (width < 960)
         {
@@ -3068,20 +3095,20 @@ public partial class MainWindow : Window
                 (_, _, true) => $"{agent.AgentName} · Cloud Auth Ready",
                 _ => $"{agent.AgentName} · Local Ready",
             };
-            AgChatStatusPillText.Text = statusLabel;
+            AgChatStatusPillText.Text = AgentWorkflowSandboxService.DryRun ? "Sandbox · Dry Run" : statusLabel;
         }
 
         if (AgFullUiBtn is not null)
         {
             bool uiOn = _config.Policy.AllowDesktopControl;
-            AgFullUiBtn.Content = uiOn ? "Full UI: ON" : "Full UI: Off";
+            AgFullUiBtn.Content = uiOn ? "UI Control: On" : "UI Control: Off";
             AgFullUiBtn.Foreground = (System.Windows.Media.Brush)FindResource(uiOn ? "SuccessText" : "WarningText");
         }
 
         if (AgFullPcBtn is not null)
         {
             bool pcOn = _config.Policy.AllowFullPcAccess;
-            AgFullPcBtn.Content = pcOn ? "Full PC: ALLOWED" : "Full PC: Off";
+            AgFullPcBtn.Content = pcOn ? "PC Access: On" : "PC Access: Off";
             AgFullPcBtn.Foreground = (System.Windows.Media.Brush)FindResource(pcOn ? "SuccessText" : "TextSecondary");
         }
 
@@ -3105,7 +3132,7 @@ public partial class MainWindow : Window
             "• Run CMD & PowerShell commands anywhere on this PC\n" +
             "• Launch any installed Windows application and terminate processes\n" +
             "• Control mouse, keyboard, windows, clipboard & screen captures\n\n" +
-            "You can revoke this permission anytime using 'Full PC: ALLOWED' in the header or Security & Policy.",
+            "You can revoke this permission anytime using 'PC Access' in the header or Security & Policy.",
             "Allow Full PC Access?",
             System.Windows.MessageBoxButton.YesNo,
             System.Windows.MessageBoxImage.Warning,
@@ -3207,6 +3234,7 @@ public partial class MainWindow : Window
         bool hasMessages = _activeThread.Messages.Count > 0;
         AgWelcomePanel.Visibility = hasMessages ? Visibility.Collapsed : Visibility.Visible;
         AgMessagesList.Visibility = hasMessages ? Visibility.Visible : Visibility.Collapsed;
+        RefreshAgentPlanBanner();
         if (hasMessages)
         {
             AgChatScroll.ScrollToEnd();
@@ -3299,6 +3327,8 @@ public partial class MainWindow : Window
     private void OnAgToggleSandboxClick(object sender, RoutedEventArgs e)
     {
         AgentWorkflowSandboxService.DryRun = !AgentWorkflowSandboxService.DryRun;
+        AgSandboxPill.Visibility = AgentWorkflowSandboxService.DryRun ? Visibility.Visible : Visibility.Collapsed;
+        AgChatStatusPillText.Text = AgentWorkflowSandboxService.DryRun ? "Sandbox Ready" : "Ready";
         AppendLog(AgentWorkflowSandboxService.DryRun ? "warn" : "info",
             $"Agent dry-run sandbox {(AgentWorkflowSandboxService.DryRun ? "enabled" : "disabled")}.");
         ShowToast($"Agent sandbox {(AgentWorkflowSandboxService.DryRun ? "enabled" : "disabled")}");
@@ -3818,6 +3848,8 @@ public partial class MainWindow : Window
         var chatCt = _activeChatCts.Token;
         AgSendBtn.Content = "Stop ■";
         AgSendBtn.Style = (Style)FindResource("DangerBtnStyle");
+        AgChatStatusPillText.Text = "Planning";
+        System.Windows.Automation.AutomationProperties.SetHelpText(AgSendBtn, "Stop the current agent run");
 
         var attachedImg = _pendingAttachmentImageBase64;
         var attachedFileCtx = _pendingAttachmentFileContext;
@@ -3888,6 +3920,7 @@ public partial class MainWindow : Window
                     Dispatcher.Invoke(() =>
                     {
                         progressLines.Add(line);
+                        AgChatStatusPillText.Text = line.StartsWith("✓") ? "Verifying" : "Working";
                         if (liveProgressMsg is not null)
                         {
                             liveProgressMsg.Content = string.Join("\n", progressLines.TakeLast(10));
@@ -4057,6 +4090,9 @@ public partial class MainWindow : Window
             AgSendBtn.IsEnabled = true;
             AgSendBtn.Content = "Send ↑";
             AgSendBtn.Style = (Style)FindResource("PrimaryBtnStyle");
+            AgChatStatusPillText.Text = AgentWorkflowSandboxService.DryRun ? "Sandbox Ready" : "Ready";
+            System.Windows.Automation.AutomationProperties.SetHelpText(AgSendBtn, "Send a request to the Windows agent");
+            RefreshAgentPlanBanner();
             AgPromptBox.Focus();
         }
     }
@@ -4421,7 +4457,7 @@ public partial class MainWindow : Window
         {
             return (
                 true,
-                $"Interactive Windows UI control is currently OFF.\n\nClick the **Full UI: Off** button in the top-right header of the Agents bar above to enable full mouse, keyboard, UI Automation, window control, and app launching.",
+                $"Interactive Windows UI control is currently OFF.\n\nClick **UI Control: Off** in the Agents toolbar to enable mouse, keyboard, window control, and app launching.",
                 $"Policy Guard: {toolName}",
                 null);
         }
@@ -4447,7 +4483,7 @@ public partial class MainWindow : Window
             {
                 return (
                     true,
-                    $"Permission denied by user: '{toolName}' was not executed.\nClick **Full PC: Off** in the header anytime if you want to allow PC-wide access.",
+                    $"Permission denied by user: '{toolName}' was not executed.\nClick **PC Access: Off** in the toolbar if you want to allow PC-wide access.",
                     $"Denied by User: {toolName}",
                     null);
             }

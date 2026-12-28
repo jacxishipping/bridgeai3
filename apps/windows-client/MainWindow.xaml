@@ -1563,26 +1563,33 @@
                                             </Grid.RowDefinitions>
 
                                             <!-- Top Model / Mode Bar (wraps cleanly so controls never clip) -->
-                                            <Border Grid.Row="0" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,0,1" Padding="14,8">
-                                                <WrapPanel VerticalAlignment="Center" ItemHeight="30">
+                                            <Border Grid.Row="0" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="0,0,0,1" Padding="10,7">
+                                                <WrapPanel x:Name="AgToolbarWrap" VerticalAlignment="Center" ItemHeight="30">
                                                     <ComboBox x:Name="AgChatModeCombo" Style="{StaticResource SaaSComboBoxStyle}" Width="210" SelectedIndex="0" FontSize="11.5" Margin="0,2,8,2"
-                                                              ToolTip="Chat profile for this conversation. Transport/API details are under Agent Settings → Routing.">
+                                                              ToolTip="Chat profile for this conversation. Transport/API details are under Agent Settings → Routing."
+                                                              AutomationProperties.Name="Choose agent model and connection mode">
                                                         <ComboBoxItem Content="AI Bridge Copilot (Auto + Local)" Tag="auto"/>
                                                         <ComboBoxItem Content="OpenAI · GPT-4o (This Device)" Tag="openai"/>
                                                         <ComboBoxItem Content="Anthropic · Claude (This Device)" Tag="anthropic"/>
                                                         <ComboBoxItem Content="Google · Gemini (This Device)" Tag="gemini"/>
                                                         <ComboBoxItem Content="Local Windows Tools Only (Offline)" Tag="local"/>
                                                     </ComboBox>
-                                                    <Button x:Name="AgShowChatsBtn" Content="Show Chats" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2"
+                                                    <Button x:Name="AgShowChatsBtn" Content="Chats" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2"
                                                             Visibility="Collapsed" Click="OnAgShowChatsClick" ToolTip="Restore the conversation list"/>
-                                                    <Button x:Name="AgFullPcBtn" Content="Full PC: Off" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2"
+                                                    <Button x:Name="AgFullPcBtn" Content="PC Access: Off" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2"
                                                             Click="OnAgToggleFullPcClick" ToolTip="Grant or revoke full access to all PC drives/files, PowerShell, processes, and apps (asks confirmation first)"/>
-                                                    <Button x:Name="AgFullUiBtn" Content="Full UI: Off" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2"
+                                                    <Button x:Name="AgFullUiBtn" Content="UI Control: Off" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2"
                                                             Click="OnAgToggleFullUiClick" ToolTip="Enable or disable full Windows desktop UI control (mouse, keyboard, window manager, UI Automation &amp; apps)"/>
-                                                    <Border Background="{DynamicResource BgElevated}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="12" Padding="9,4" Margin="0,2,6,2">
+                                                    <Border x:Name="AgStatusPill" Background="{DynamicResource BgElevated}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="12" Padding="9,4" Margin="0,2,6,2"
+                                                            AutomationProperties.Name="Agent execution status">
                                                         <TextBlock x:Name="AgChatStatusPillText" Text="Local Ready" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
                                                     </Border>
-                                                    <Button x:Name="AgSettingsBtn" Content="Agent Settings" Style="{StaticResource PrimaryBtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgOpenSettingsDrawerClick"/>
+                                                    <Border x:Name="AgSandboxPill" Visibility="Collapsed" Background="{DynamicResource WarningText}" CornerRadius="12" Padding="9,4" Margin="0,2,6,2"
+                                                            AutomationProperties.Name="Agent sandbox mode enabled">
+                                                        <TextBlock Text="DRY RUN" FontSize="10.5" FontWeight="Bold" Foreground="#111827"/>
+                                                    </Border>
+                                                    <Button x:Name="AgSettingsBtn" Content="Agent Settings" Style="{StaticResource PrimaryBtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgOpenSettingsDrawerClick"
+                                                            AutomationProperties.Name="Open agent settings and safety controls"/>
                                                     <Button Content="Runtime" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgOpenRuntimeDrawerClick"/>
                                                     <Button Content="Timeline" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgShowTimelineClick" ToolTip="Inspect recent AI Agent actions"/>
                                                     <Button Content="Memory" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgShowMemoryClick" ToolTip="Inspect persistent AI Agent memory"/>
@@ -1590,7 +1597,7 @@
                                                     <Button Content="Schedules" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgManageSchedulesClick" ToolTip="Review approved local recurring tasks"/>
                                                     <Button Content="Sandbox" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgToggleSandboxClick" ToolTip="Toggle dry-run simulation"/>
                                                     <Button Content="Save Playbook" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,6,2" Click="OnAgSavePlaybookClick" ToolTip="Save the last prompt as a 1-click reusable Playbook"/>
-                                                    <Button Content="Undo Last" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,0,2" Click="OnAgUndoLastClick" ToolTip="Undo the most recent agent file edit or UI action (Ctrl+Z)"/>
+                                                    <Button Content="Undo Last" Style="{StaticResource BtnStyle}" Padding="9,4" FontSize="11" Margin="0,2,0,2" Click="OnAgUndoLastClick" ToolTip="Undo the most recent agent file edit, app launch, or UI action"/>
                                                 </WrapPanel>
                                             </Border>
 
@@ -1653,6 +1660,18 @@
                                                         </UniformGrid>
                                                     </StackPanel>
 
+                                                    <Border x:Name="AgPlanBanner" Visibility="Collapsed" Background="{DynamicResource BgElevated}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,14">
+                                                        <StackPanel>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="TASK PLAN" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
+                                                                <TextBlock x:Name="AgPlanStatusText" Text="" FontSize="10.5" FontFamily="Consolas" Foreground="{DynamicResource IndigoText}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                            <TextBlock x:Name="AgPlanGoalText" Text="" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                                            <ProgressBar x:Name="AgPlanProgress" Height="4" Minimum="0" Maximum="100" Margin="0,8,0,0"/>
+                                                            <TextBlock x:Name="AgPlanStepText" Text="" FontSize="11" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                                        </StackPanel>
+                                                    </Border>
+
                                                     <!-- Active Chat Messages -->
                                                     <ItemsControl x:Name="AgMessagesList" Visibility="Collapsed">
                                                         <ItemsControl.ItemTemplate>
@@ -1677,7 +1696,8 @@
                                                                         <StackPanel Grid.Column="1">
                                                                             <Border Visibility="{Binding ToolsVisibility}" Background="{DynamicResource BgElevated}" BorderBrush="{DynamicResource BorderHairline}" BorderThickness="1" CornerRadius="8" Padding="8,5" Margin="0,0,0,6" HorizontalAlignment="Left">
                                                                                 <StackPanel>
-                                                                                    <TextBlock Text="{Binding ToolsSummary}" FontSize="10.5" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{DynamicResource IndigoText}"/>
+                                                                                    <TextBlock Text="{Binding ToolsSummary}" FontSize="10.5" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{DynamicResource IndigoText}"
+                                                                                               AutomationProperties.Name="Agent tool execution summary"/>
                                                                                     <Expander Visibility="{Binding ToolDetailsVisibility}" Header="Inspect execution steps" FontSize="10.5" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,0" IsExpanded="False">
                                                                                         <TextBox Text="{Binding ToolDetails, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="{DynamicResource ConsoleCardBg}" Foreground="#CBD5E1"
                                                                                                  FontFamily="Consolas" FontSize="10.5" Padding="8" Margin="0,4,0,0" TextWrapping="Wrap" MaxHeight="180" VerticalScrollBarVisibility="Auto"/>
@@ -1718,9 +1738,10 @@
                                                                 <Button Grid.Column="1" Content="✕" Style="{StaticResource GhostBtnStyle}" Padding="6,1" FontSize="10.5" Click="OnAgClearAttachmentClick"/>
                                                             </Grid>
                                                         </Border>
-                                                        <TextBox x:Name="AgPromptBox" MinHeight="38" MaxHeight="130" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                                                        <TextBox x:Name="AgPromptBox" MinHeight="42" MaxHeight="150" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                                                  Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}" FontSize="13"
-                                                                 PreviewKeyDown="OnAgPromptKeyDown" ToolTip="Message agent, drag-and-drop files, or press Ctrl+V to paste a screenshot (Enter to send)"/>
+                                                                 PreviewKeyDown="OnAgPromptKeyDown" ToolTip="Message agent, drag-and-drop files, or press Ctrl+V to paste a screenshot (Enter to send)"
+                                                                 AutomationProperties.Name="Message the Windows agent"/>
                                                         <Grid Margin="0,8,0,0">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="*"/>
@@ -1732,7 +1753,8 @@
                                                                 <Button Content="Attach" Style="{StaticResource GhostBtnStyle}" Padding="8,5" FontSize="11.5" Click="OnAgAttachFileClick" Margin="0,0,4,0" ToolTip="Attach an image or text file to your message"/>
                                                                 <Button Content="New Chat" Style="{StaticResource GhostBtnStyle}" Padding="8,5" FontSize="11.5" Click="OnAgNewChatClick" Margin="0,0,6,0"
                                                                         ToolTip="Start a new conversation thread"/>
-                                                                <Button x:Name="AgSendBtn" Content="Send ↑" Style="{StaticResource PrimaryBtnStyle}" Padding="14,6" FontSize="12" Click="OnAgSendChatClick"/>
+                                                                <Button x:Name="AgSendBtn" Content="Send ↑" Style="{StaticResource PrimaryBtnStyle}" Padding="14,6" FontSize="12" Click="OnAgSendChatClick"
+                                                                        AutomationProperties.Name="Send agent request or stop current run"/>
                                                             </StackPanel>
                                                         </Grid>
                                                     </StackPanel>
