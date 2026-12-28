@@ -64,6 +64,7 @@ export function PlatformAdminView({
   onToast: (msg: string) => void;
 }) {
   const [features, setFeatures] = useState<Record<string, { enabled: boolean; env_var: string; description: string }> | null>(null);
+  const [checklist, setChecklist] = useState<Record<string, unknown> | null>(null);
   const [metrics, setMetrics] = useState<Record<string, unknown> | null>(null);
   const [usage, setUsage] = useState<TenantUsageSummary | null>(null);
   const [usageLoadState, setUsageLoadState] = useState<"loading" | "ready" | "error">("loading");
@@ -146,7 +147,7 @@ export function PlatformAdminView({
 
   const load = useCallback(async () => {
     void loadTenantUsage();
-    const [f, m, s, b, v, a, c] = await Promise.allSettled([
+    const [f, m, s, b, v, a, c, chk] = await Promise.allSettled([
       api.getFeatures(),
       api.getMetricsSummary(),
       api.listMemorySnippets(),
@@ -154,9 +155,11 @@ export function PlatformAdminView({
       api.getFleetVersion(),
       api.getLiveActivity(30),
       api.listCuratedWorkflows(),
+      api.getProductionChecklist(),
     ]);
     if (f.status === "fulfilled") setFeatures(f.value.features);
     if (m.status === "fulfilled") setMetrics(m.value);
+    if (chk.status === "fulfilled") setChecklist(chk.value);
     if (s.status === "fulfilled") {
       setSnippets(s.value.items);
       setSnippetsBlocked(false);
@@ -321,6 +324,43 @@ export function PlatformAdminView({
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
+        {/* Production readiness checklist */}
+        <SurfaceCard>
+          <h2 style={{ fontSize: 14, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, margin: 0 }}>
+            <ShieldCheck size={15} /> Production readiness checklist
+          </h2>
+          <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8, maxHeight: 260, overflow: "auto" }}>
+            {checklist === null ? (
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Loading…</span>
+            ) : (
+              <>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <Chip active={Boolean(checklist.ready)}>{checklist.ready ? "ready" : "needs attention"}</Chip>
+                  {typeof checklist.profile === "string" && (
+                    <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      profile: {checklist.profile}
+                    </span>
+                  )}
+                </div>
+                {Array.isArray(checklist.issues) && checklist.issues.length > 0 ? (
+                  (checklist.issues as Array<Record<string, unknown>>).map((issue, idx) => (
+                    <div key={idx} style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span className="mono" style={{ fontWeight: 500 }}>
+                        [{String(issue.severity ?? "info")}] {String(issue.code ?? issue.check ?? "check")}
+                      </span>
+                      <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                        {String(issue.message ?? issue.detail ?? "")}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>No blocking issues reported.</span>
+                )}
+              </>
+            )}
+          </div>
+        </SurfaceCard>
+
         {/* Feature flags */}
         <SurfaceCard>
           <h2 style={{ fontSize: 14, fontWeight: 500, display: "flex", alignItems: "center", gap: 8, margin: 0 }}>

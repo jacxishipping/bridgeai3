@@ -1155,6 +1155,19 @@ export function FleetView({
                   <Button size="sm" onClick={() => void openInspector(selectedDevice)}>
                     Reload Overview
                   </Button>
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await api.updateDeviceAgent(selectedDevice.id);
+                        onToast(`Queued signed agent update on ${selectedDevice.name || selectedDevice.id}`);
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : "Agent update failed");
+                      }
+                    }}
+                  >
+                    Update Agent
+                  </Button>
                 </div>
               </div>
             )}

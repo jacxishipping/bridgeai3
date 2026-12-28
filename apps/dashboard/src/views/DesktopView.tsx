@@ -512,6 +512,14 @@ export function DesktopView({
               reconnectGraceRef.current = null;
               if (pcRef.current && pcRef.current.connectionState !== "connected") {
                 void (async () => {
+                  try {
+                    await api.failoverSessionTransport(sessionId, {
+                      target_transport: "jpeg",
+                      reason: "webrtc_ice_recovery_timeout",
+                    });
+                  } catch {
+                    // Best-effort control plane notification
+                  }
                   await stopWebrtc();
                   setTransport("jpeg");
                   setStreaming(true);
@@ -525,6 +533,14 @@ export function DesktopView({
         if (state === "failed") {
           setFrameError("WebRTC failed — falling back to JPEG live view");
           void (async () => {
+            try {
+              await api.failoverSessionTransport(sessionId, {
+                target_transport: "jpeg",
+                reason: "webrtc_ice_failed",
+              });
+            } catch {
+              // Best-effort control plane notification
+            }
             await stopWebrtc();
             setTransport("jpeg");
             setStreaming(true);

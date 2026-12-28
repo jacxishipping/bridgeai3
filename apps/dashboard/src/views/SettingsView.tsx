@@ -59,6 +59,16 @@ export function SettingsView({
   const [newTenantId, setNewTenantId] = useState("");
   const [newTenantName, setNewTenantName] = useState("");
   const [newTenantTier, setNewTenantTier] = useState<"free" | "pro" | "enterprise">("pro");
+  const [editTenant, setEditTenant] = useState<TenantUsageSummary | null>(null);
+  const [editTenantName, setEditTenantName] = useState("");
+  const [editTenantTier, setEditTenantTier] = useState<"free" | "pro" | "enterprise">("pro");
+  const [editTenantStatus, setEditTenantStatus] = useState<"active" | "suspended">("active");
+  const [editMaxDevices, setEditMaxDevices] = useState("50");
+  const [editMaxStreams, setEditMaxStreams] = useState("15");
+  const [editMaxDailyTasks, setEditMaxDailyTasks] = useState("10000");
+  const [editMaxMemoryChunks, setEditMaxMemoryChunks] = useState("5000");
+  const [editRateLimitRpm, setEditRateLimitRpm] = useState("600");
+  const [savingQuotas, setSavingQuotas] = useState(false);
 
   // Create User Modal
   const [userOpen, setUserOpen] = useState(false);
@@ -521,6 +531,26 @@ export function SettingsView({
                       status={t.status === "active" ? "ok" : "err"}
                       label={`${t.plan_tier.toUpperCase()} · ${t.status}`}
                     />
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setEditTenant(t);
+                        setEditTenantName(t.name);
+                        setEditTenantTier(
+                          t.plan_tier === "free" || t.plan_tier === "pro" || t.plan_tier === "enterprise"
+                            ? t.plan_tier
+                            : "pro",
+                        );
+                        setEditTenantStatus(t.status === "suspended" ? "suspended" : "active");
+                        setEditMaxDevices(String(t.quotas.max_devices));
+                        setEditMaxStreams(String(t.quotas.max_concurrent_streams));
+                        setEditMaxDailyTasks(String(t.quotas.max_daily_tasks));
+                        setEditMaxMemoryChunks(String(t.quotas.max_memory_chunks));
+                        setEditRateLimitRpm(String(t.quotas.rate_limit_rpm));
+                      }}
+                    >
+                      Edit Quotas
+                    </Button>
                   </div>
                 </div>
 
@@ -543,6 +573,103 @@ export function SettingsView({
           </div>
         )}
       </SurfaceCard>
+
+      {/* Edit Tenant Quotas Modal */}
+      <Modal
+        open={editTenant !== null}
+        title={editTenant ? `Edit Quotas — ${editTenant.tenant_id}` : "Edit Tenant Quotas"}
+        onClose={() => setEditTenant(null)}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <input
+            className="field"
+            placeholder="Organization / Workspace Name"
+            value={editTenantName}
+            onChange={(e) => setEditTenantName(e.target.value)}
+          />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              Plan Tier
+              <select
+                className="field mono"
+                value={editTenantTier}
+                onChange={(e) => setEditTenantTier(e.target.value as "free" | "pro" | "enterprise")}
+              >
+                <option value="free">free</option>
+                <option value="pro">pro</option>
+                <option value="enterprise">enterprise</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              Status
+              <select
+                className="field mono"
+                value={editTenantStatus}
+                onChange={(e) => setEditTenantStatus(e.target.value as "active" | "suspended")}
+              >
+                <option value="active">active</option>
+                <option value="suspended">suspended</option>
+              </select>
+            </label>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              Max Devices
+              <input type="number" min={1} className="field mono" value={editMaxDevices} onChange={(e) => setEditMaxDevices(e.target.value)} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              Max Concurrent Streams
+              <input type="number" min={0} className="field mono" value={editMaxStreams} onChange={(e) => setEditMaxStreams(e.target.value)} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              Max Daily Tasks
+              <input type="number" min={1} className="field mono" value={editMaxDailyTasks} onChange={(e) => setEditMaxDailyTasks(e.target.value)} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              Max Memory Chunks
+              <input type="number" min={0} className="field mono" value={editMaxMemoryChunks} onChange={(e) => setEditMaxMemoryChunks(e.target.value)} />
+            </label>
+          </div>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+            Rate Limit (RPM)
+            <input type="number" min={10} className="field mono" value={editRateLimitRpm} onChange={(e) => setEditRateLimitRpm(e.target.value)} />
+          </label>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <Button variant="ghost" onClick={() => setEditTenant(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={savingQuotas || !editTenant}
+              onClick={async () => {
+                if (!editTenant) return;
+                setSavingQuotas(true);
+                try {
+                  await api.updateTenantQuotas(editTenant.tenant_id, {
+                    name: editTenantName.trim() || editTenant.name,
+                    plan_tier: editTenantTier,
+                    status: editTenantStatus,
+                    max_devices: Number(editMaxDevices) || editTenant.quotas.max_devices,
+                    max_concurrent_streams: Number(editMaxStreams) || 0,
+                    max_daily_tasks: Number(editMaxDailyTasks) || editTenant.quotas.max_daily_tasks,
+                    max_memory_chunks: Number(editMaxMemoryChunks) || 0,
+                    rate_limit_rpm: Number(editRateLimitRpm) || editTenant.quotas.rate_limit_rpm,
+                  });
+                  onToast(`Updated quotas for '${editTenant.tenant_id}'`);
+                  setEditTenant(null);
+                  await loadAll();
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : "Failed to update tenant quotas");
+                } finally {
+                  setSavingQuotas(false);
+                }
+              }}
+            >
+              {savingQuotas ? "Saving…" : "Save Quotas"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Provision SaaS Tenant Modal */}
       <Modal open={tenantOpen} title="Provision / Configure SaaS Tenant" onClose={() => setTenantOpen(false)}>

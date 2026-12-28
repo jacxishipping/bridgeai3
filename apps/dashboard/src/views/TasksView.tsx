@@ -75,6 +75,9 @@ export function TasksView({
   const [asc, setAsc] = useState(false);
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [serverPageItems, setServerPageItems] = useState<TaskRecord[] | null>(null);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
+  const pagedRequestRef = useRef(0);
 
   // Dead-letter queue state (Release 2)
   const [dlqItems, setDlqItems] = useState<DeadLetterRecord[]>([]);
@@ -229,9 +232,36 @@ export function TasksView({
       });
   }, [tasks, filterStatus, query, sortKey, asc]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  useEffect(() => {
+    const useServerPaging = viewTab === "tasks" && !query.trim() && sortKey === "created_at" && !asc;
+    if (!useServerPaging) {
+      setServerPageItems(null);
+      setServerTotal(null);
+      return;
+    }
+    const reqId = ++pagedRequestRef.current;
+    void api
+      .listTasksPaged({
+        status: filterStatus,
+        limit: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
+      })
+      .then((res) => {
+        if (reqId !== pagedRequestRef.current) return;
+        setServerPageItems(res.items);
+        setServerTotal(res.total);
+      })
+      .catch(() => {
+        if (reqId !== pagedRequestRef.current) return;
+        setServerPageItems(null);
+        setServerTotal(null);
+      });
+  }, [api, viewTab, filterStatus, page, query, sortKey, asc, tasks]);
+
+  const usingServerPage = serverPageItems !== null && serverTotal !== null && !query.trim() && sortKey === "created_at" && !asc;
+  const totalPages = Math.max(1, Math.ceil((usingServerPage ? serverTotal : filtered.length) / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const slice = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const slice = usingServerPage ? serverPageItems : filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   function statusKind(s: string): "ok" | "warn" | "err" | "muted" {
     if (s === "completed") return "ok";

@@ -533,6 +533,32 @@ export function McpServersView({
           </div>
           {(editor.authType === "oauth2_pkce" || editor.authType === "oauth2_client_credentials") && (
             <>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>OAuth 2.0 / 2.1 Endpoints</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!editor.url.trim()}
+                  onClick={async () => {
+                    try {
+                      const meta = await api.discoverMcpOauth(editor.url.trim());
+                      setEditor((prev) => ({
+                        ...prev,
+                        authUrl: typeof meta.authorization_endpoint === "string" ? meta.authorization_endpoint : prev.authUrl,
+                        tokenUrl: typeof meta.token_endpoint === "string" ? meta.token_endpoint : prev.tokenUrl,
+                        scopes: Array.isArray(meta.scopes_supported)
+                          ? meta.scopes_supported.filter((s): s is string => typeof s === "string").join(" ")
+                          : prev.scopes,
+                      }));
+                      onToast("Discovered OAuth endpoints from server metadata");
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : "OAuth discovery failed");
+                    }
+                  }}
+                >
+                  Discover OAuth
+                </Button>
+              </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
                   OAuth client ID
