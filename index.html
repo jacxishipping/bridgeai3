@@ -17,6 +17,9 @@
   --cocoa:#1B2A4A;
   --ink:#141C2B;
   --line:rgba(27,42,74,.2);
+  --ok:#0F766E;
+  --warn:#B45309;
+  --deny:#B91C1C;
   --u:clamp(.86px,min(100vw/1440,100vh/800),1.35px);
   --ease:cubic-bezier(.2,.7,.2,1);
 }
@@ -32,10 +35,10 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .card{background:rgba(251,248,241,.95);border-radius:calc(16*var(--u))}
 .logo{left:calc(40*var(--u));top:calc(26*var(--u));font-size:calc(34*var(--u));font-stretch:72%;color:var(--cocoa);transition:color .5s}
 .repopill{left:calc(40*var(--u));bottom:calc(28*var(--u));font-size:calc(12*var(--u));font-weight:600;color:var(--cocoa);background:rgba(251,248,241,.88);padding:calc(6*var(--u)) calc(12*var(--u));border-radius:99px;letter-spacing:.02em;text-decoration:none;transition:background .4s,color .4s}
-@media (max-width:1120px){.repopill{display:none}}
 .repopill:hover{background:var(--cocoa);color:var(--cream)}
 .walk .repopill{background:rgba(20,28,43,.72);color:var(--cream)}
 .walk .repopill:hover{background:var(--cream);color:var(--cocoa)}
+@media (max-width:1120px){.repopill{display:none}}
 .modes{left:50%;top:calc(22*var(--u));transform:translateX(-50%);display:flex;padding:calc(4*var(--u));border-radius:99px;height:calc(44*var(--u))}
 .modes button{padding:0 calc(22*var(--u));border-radius:99px;font-size:calc(14.5*var(--u));color:var(--cocoa);transition:background .3s,color .3s}
 .modes button[aria-pressed=true]{background:var(--cocoa);color:var(--cream)}
@@ -75,6 +78,25 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .walk .map{opacity:1;pointer-events:auto}
 .map img{position:absolute;max-width:none}
 .map svg{position:absolute;inset:0;width:100%;height:100%}
+
+/* Live 4-Tier Policy & Audit Simulator (shown at Policy engine & Audit vault) */
+.sim{right:calc(40*var(--u));top:calc(264*var(--u));width:calc(284*var(--u));padding:calc(14*var(--u)) calc(16*var(--u));z-index:6;opacity:0;pointer-events:none;transform:translateY(8px);transition:opacity .35s,transform .35s var(--ease);box-shadow:0 10px 30px rgba(14,22,38,.26)}
+.sim.show{opacity:1;pointer-events:auto;transform:none}
+.sim-hdr{display:flex;align-items:center;justify-content:space-between;gap:calc(8*var(--u))}
+.sim-hdr span{font-size:calc(13*var(--u));color:var(--cocoa);letter-spacing:.03em;text-transform:uppercase}
+.sim-hdr em{font-style:normal;font-size:calc(11*var(--u));font-weight:700;padding:calc(3*var(--u)) calc(8*var(--u));border-radius:99px;background:rgba(27,42,74,.1);color:var(--cocoa)}
+.sim-tiers{display:grid;grid-template-columns:repeat(4,1fr);gap:calc(4*var(--u));margin-top:calc(10*var(--u))}
+.sim-tiers button{height:calc(30*var(--u));border-radius:calc(8*var(--u));font-size:calc(11.5*var(--u));background:rgba(27,42,74,.08);color:var(--cocoa);transition:background .2s,color .2s}
+.sim-tiers button:hover{background:rgba(27,42,74,.16)}
+.sim-tiers button[aria-pressed=true]{background:var(--cocoa);color:var(--cream)}
+.sim-out{margin-top:calc(10*var(--u));padding:calc(10*var(--u));border-radius:calc(10*var(--u));background:var(--ink);color:#E2E8F0;font:500 calc(11*var(--u))/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.sim-verdict{display:flex;align-items:center;justify-content:space-between;margin-bottom:calc(6*var(--u));font-family:Archivo,sans-serif;font-weight:800;font-size:calc(11.5*var(--u))}
+.sim-verdict .badge{padding:calc(2*var(--u)) calc(8*var(--u));border-radius:99px;color:#fff;letter-spacing:.04em}
+.sim-verdict .badge.ok{background:var(--ok)}
+.sim-verdict .badge.warn{background:var(--warn)}
+.sim-verdict .badge.deny{background:var(--deny)}
+.sim-log{opacity:.9;white-space:pre-wrap;word-break:break-word}
+
 .pin{position:fixed;left:0;top:0;z-index:4;width:0;height:0;will-change:transform;transition:opacity .3s}
 .pin.off{opacity:0;pointer-events:none;visibility:hidden}
 .pin>button{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center}
@@ -95,40 +117,51 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .cta:hover{background:var(--ink)}.cta:disabled{background:rgba(27,42,74,.16);color:var(--cocoa);cursor:default}
 .cta.ghost{background:rgba(27,42,74,.1);color:var(--cocoa)}
 .cta.ghost:hover{background:rgba(27,42,74,.18)}
-.box{right:calc(40*var(--u));top:calc(78*var(--u));width:calc(384*var(--u));padding:calc(22*var(--u)) calc(24*var(--u)) calc(24*var(--u));z-index:12;transform:translateY(-10px);opacity:0;visibility:hidden;transition:transform .4s var(--ease),opacity .2s,visibility .2s;box-shadow:0 14px 44px rgba(14,22,38,.28);background:var(--cream);max-height:calc(100vh - 104px);overflow-y:auto}
+
+/* Stack & Quick-Start Drawer with pinned footer */
+.box{right:calc(40*var(--u));top:calc(78*var(--u));width:calc(404*var(--u));padding:calc(20*var(--u)) calc(22*var(--u));z-index:12;transform:translateY(-10px);opacity:0;visibility:hidden;transition:transform .4s var(--ease),opacity .2s,visibility .2s;box-shadow:0 14px 44px rgba(14,22,38,.28);background:var(--cream);max-height:calc(100vh - 104px);display:flex;flex-direction:column}
 .box.open{transform:none;opacity:1;visibility:visible}
-.box h2{font-size:calc(38*var(--u));color:var(--cocoa)}
-.box>p{font-size:calc(14.5*var(--u));margin-top:calc(8*var(--u));line-height:1.4}
-.box ul{list-style:none;padding:0;margin:calc(14*var(--u)) 0 0}
-.box li{display:grid;grid-template-columns:1fr auto calc(84*var(--u));align-items:center;gap:calc(6*var(--u));border-top:1px solid var(--line);height:calc(50*var(--u));font-weight:600;font-size:calc(14*var(--u))}
-.qty{display:flex;align-items:center;gap:calc(4*var(--u))}.qty button{width:calc(32*var(--u));height:calc(32*var(--u));border-radius:50%;font-size:calc(18*var(--u))}.qty button:hover{background:rgba(27,42,74,.12)}
+.box-body{overflow-y:auto;flex:1 1 auto;min-height:0}
+.box-foot{flex:none;margin-top:calc(12*var(--u));padding-top:calc(10*var(--u));border-top:1px solid var(--line)}
+.box h2{font-size:calc(36*var(--u));color:var(--cocoa)}
+.box p.sub{font-size:calc(14*var(--u));margin-top:calc(6*var(--u));line-height:1.38}
+.box ul{list-style:none;padding:0;margin:calc(12*var(--u)) 0 0}
+.box li{display:grid;grid-template-columns:1fr auto calc(84*var(--u));align-items:center;gap:calc(6*var(--u));border-top:1px solid var(--line);height:calc(46*var(--u));font-weight:600;font-size:calc(14*var(--u))}
+.qty{display:flex;align-items:center;gap:calc(4*var(--u))}.qty button{width:calc(30*var(--u));height:calc(30*var(--u));border-radius:50%;font-size:calc(18*var(--u))}.qty button:hover{background:rgba(27,42,74,.12)}
 .box li>span:last-child,.tot span:last-child{text-align:right;font-variant-numeric:tabular-nums;font-size:calc(12*var(--u));color:var(--cocoa)}
-.tot{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:calc(14*var(--u)) 0 calc(16*var(--u));font:800 calc(18*var(--u))/1 Archivo;color:var(--cocoa)}
-.tot span:last-child{font-size:calc(18*var(--u))}
-.box .cta{width:100%;height:calc(46*var(--u))}
-.box .actions{display:grid;grid-template-columns:1fr 1fr;gap:calc(8*var(--u));margin-top:calc(12*var(--u))}
-.box .repo{margin-top:calc(10*var(--u));display:flex;justify-content:space-between;align-items:center;font-size:calc(13*var(--u));color:var(--cocoa);opacity:.85}
+.tot{display:flex;justify-content:space-between;align-items:center;padding:0 0 calc(12*var(--u));font:800 calc(17*var(--u))/1 Archivo;color:var(--cocoa)}
+.tot span:last-child{font-size:calc(17*var(--u))}
+.box .cta{width:100%;height:calc(44*var(--u))}
+.box .tabs{display:inline-flex;gap:calc(4*var(--u));padding:calc(3*var(--u));border-radius:99px;background:rgba(27,42,74,.09);margin-top:calc(10*var(--u))}
+.box .tabs button{height:calc(30*var(--u));padding:0 calc(14*var(--u));border-radius:99px;font-size:calc(12.5*var(--u));color:var(--cocoa);transition:background .2s,color .2s}
+.box .tabs button[aria-selected=true]{background:var(--cocoa);color:var(--cream)}
+.box .actions{display:grid;grid-template-columns:1fr 1fr;gap:calc(8*var(--u))}
+.box .docs{display:flex;flex-wrap:wrap;gap:calc(6*var(--u));margin-top:calc(10*var(--u))}
+.box .docs a{font-size:calc(11.5*var(--u));font-weight:700;color:var(--cocoa);background:rgba(27,42,74,.08);padding:calc(4*var(--u)) calc(9*var(--u));border-radius:99px;text-decoration:none;transition:background .2s,color .2s}
+.box .docs a:hover{background:var(--cocoa);color:var(--cream)}
+.box .repo{margin-top:calc(10*var(--u));display:flex;justify-content:space-between;align-items:center;font-size:calc(12.5*var(--u));color:var(--cocoa);opacity:.88}
 .box .repo a{color:var(--cocoa);font-weight:700;text-decoration:none}
 .box .repo a:hover{text-decoration:underline}
-.box pre{margin-top:calc(12*var(--u));padding:calc(12*var(--u));border-radius:calc(10*var(--u));background:var(--ink);color:#E2E8F0;font:500 calc(11.5*var(--u))/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto;white-space:pre-wrap;word-break:break-word;max-height:calc(240*var(--u));overflow-y:auto}
+.box pre{margin-top:calc(10*var(--u));padding:calc(12*var(--u));border-radius:calc(10*var(--u));background:var(--ink);color:#E2E8F0;font:500 calc(11.5*var(--u))/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
 .veil{position:fixed;inset:0;z-index:30;background:var(--paper);display:grid;place-items:center;transition:visibility 0s .7s,clip-path .7s cubic-bezier(.7,0,.2,1);clip-path:inset(0)}
 .veil.go{clip-path:inset(0 0 100% 0);visibility:hidden}
 .veil div{font-size:clamp(44px,9vw,130px);color:var(--cocoa);background:linear-gradient(90deg,var(--cocoa) var(--p,0%),rgba(27,42,74,.16) 0);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;font-stretch:63%}
 @media (max-width:820px){
 :root{--u:clamp(.9px,100vw/400,1.3px)}
 .logo{left:16px;top:18px;font-size:24px}
-.repopill{display:none}
 .boxbtn{right:12px;top:10px;height:40px;padding-left:14px;gap:8px}
 .modes{top:60px;left:12px;transform:none;height:42px}.modes button{padding:0 15px}
 .head,.walk .head{left:16px;top:118px;bottom:auto;width:calc(100vw - 170px)}.head h1{font-size:38px}.head p{font-size:14.5px;max-width:230px;margin-top:8px}
 .map{right:12px;top:60px;width:132px;border-radius:12px}
+.sim{right:12px;top:154px;width:calc(100vw - 24px);max-width:340px;display:none}
+.sim.show.mopen{display:block}
 .chips{left:0;right:0;bottom:calc(12px + env(safe-area-inset-bottom));transform:none;border-radius:0;max-width:none;padding:5px 12px;background:none}
 .chips button{background:rgba(251,248,241,.95);height:44px;padding:0 17px}.chips button[aria-current=true]{background:var(--cocoa)}
 .panel{left:12px;right:12px;width:auto;bottom:calc(74px + env(safe-area-inset-bottom));display:flex;gap:6px;padding:0;background:none;overflow-x:auto;scrollbar-width:none}
 .panel button,.panel button+button{flex:none;width:auto;gap:10px;height:44px;border:0;background:rgba(251,248,241,.95);border-radius:99px;padding:0 12px 0 16px;font-size:14px}
 .panel i{width:36px;height:21px}.panel i:after{width:15px;height:15px;left:3px;top:3px}.panel [aria-checked=true] i:after{transform:translateX(15px)}
 .hint{bottom:calc(130px + env(safe-area-inset-bottom));padding:8px 16px;font-size:13.5px}.hint kbd{display:none}
-.box{left:12px;right:12px;width:auto;top:60px;max-height:calc(100vh - 140px)}
+.box{left:12px;right:12px;width:auto;top:60px;max-height:calc(100vh - 134px)}
 .pop,.pin.left .pop{left:calc(-146*var(--u));right:auto;bottom:28px;transform-origin:50% 100%}.pin.down .pop{top:28px;bottom:auto}
 .qty button{width:40px;height:40px}
 }
@@ -144,7 +177,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 <button class="ui boxbtn l" id="boxbtn" aria-expanded="false">Your stack<b id="cnt">0</b></button>
 <header class="ui head" id="head" aria-live="polite"><h1 class="d"></h1><p></p></header>
 <div class="ui card panel" id="panel" role="group" aria-label="Control plane switches"></div>
-<div class="ui card map" id="map" title="Open the topology"></div>
+<div class="ui card map" id="map" title="Open the topology (T)"></div>
+<section class="ui card sim" id="sim" aria-label="4-Tier Policy & Audit Simulator"></section>
 <div id="pins"></div>
 <div class="ui hint" id="hint" hidden><kbd>WASD</kbd><span></span></div>
 <nav class="ui card chips l" id="chips" aria-label="Stations"></nav>
@@ -152,13 +186,19 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 <div class="veil" id="veil"><div class="d">AI Bridge</div></div>
 <script>
 const REPO_URL='https://github.com/jacxishipping/bridgeai3';
+const DOCS=[
+  {label:'Security',url:REPO_URL+'/blob/main/docs/security.md'},
+  {label:'Support Matrix',url:REPO_URL+'/blob/main/docs/support-matrix.md'},
+  {label:'API Ref',url:REPO_URL+'/blob/main/docs/api-reference.md'},
+  {label:'AWS Stack',url:REPO_URL+'/blob/main/deployment/aws/README.md'}
+];
 
 const C={
   "nodes":[
     {
       "name":"Topology",
       "title":"Topology",
-      "text":"One FastAPI control plane (:8000), four zones. Pick a station and walk the request path.",
+      "text":"One FastAPI control plane (:8000), four zones. Pick a station or press 1–5 to walk the path.",
       "img":"assets/node0.png",
       "core":[0,0,1,1],
       "fx":{},
@@ -228,7 +268,7 @@ const C={
         "lx":"assets/node3-lx.png"
       },
       "pins":[
-        {"x":0.25,"y":0.58,"t":"Claude / Cursor","p":"Stdio MCP via python -m ai_bridge.server with ready-made templates in integrations/.","tag":"Stdio MCP","key":"mcp"},
+        {"x":0.25,"y":0.58,"t":"Claude / Cursor","p":"Stdio MCP via python -m ai_bridge.server or remote Streamable HTTP with OAuth 2.1 scopes.","tag":"Stdio MCP","key":"mcp"},
         {"x":0.37,"y":0.58,"t":"Codex CLI","p":"Authorize Codex coding agents with confined workspace writes and 4-tier policy guardrails.","tag":"Stdio MCP","key":"mcp"},
         {"x":0.50,"y":0.58,"t":"Gemini CLI","p":"Route Gemini CLI tool calls to enrolled hosts with end-to-end X-Correlation-ID tracing.","tag":"Stdio MCP","key":"mcp"},
         {"x":0.63,"y":0.58,"t":"ChatGPT","p":"Remote MCP connector over Streamable HTTP with OAuth 2.1 PKCE S256 and per-tool consent.","tag":"OAuth 2.1","key":"oauth"},
@@ -261,7 +301,7 @@ const C={
       "pins":[
         {"x":0.50,"y":0.72,"t":"Tiers 1–4 gating","p":"Tier 1 read-only, Tier 2 confined writes, Tier 3 sensitive (opt-in/approval), Tier 4 high-risk (human approval)."},
         {"x":0.18,"y":0.48,"t":"Signed policy bundles","p":"HMAC-SHA256 policy-as-code export/import (ai-bridge-policy-bundle/v1) checked by CI policy fixtures."},
-        {"x":0.82,"y":0.50,"t":"SQLite / Postgres + Redis","p":"Multi-worker FastAPI control plane with migrations 001–018, Redis pub/sub fan-out, and DLQ replay."},
+        {"x":0.68,"y":0.62,"t":"SQLite / Postgres + Redis","p":"Multi-worker FastAPI control plane with migrations 001–018, Redis pub/sub fan-out, and DLQ replay."},
         {"to":6,"x":0.50,"y":0.44}
       ]
     },
@@ -466,11 +506,39 @@ function draw(){const v=view();gl.uniform4f(uCam,v.sx,v.sy,v.cx,v.cy);
   C.fx.forEach((x,j)=>{const t=N.fx[x.id]&&stills[nodeNow+'/'+x.id]?.tex;bind(3+j,t);ws[j]=t?wt[x.id]:0});
   bind(8,N.fx.lx&&(stills[nodeNow+'/lx']?.tex||stills[nodeNow+'/light']?.tex));gl.uniform1fv(uW,ws);gl.drawArrays(gl.TRIANGLES,0,3);placePins(v);placeMap()}
 
+/* ---------- 4-Tier Policy & Audit Simulator ---------- */
+const simEl=$('#sim');
+const TIERS=[
+  {tier:1,label:'T1 Read',tool:'system_diagnostics',target:'linux-prod-01',verdict:'ALLOW',cls:'ok',note:'Read-only telemetry permitted.',hash:'9e4b..7c1a'},
+  {tier:2,label:'T2 Write',tool:'workspace_patch',target:'win-dev-04',verdict:'ALLOW',cls:'ok',note:'Confined to AI_BRIDGE_WORKSPACE.',hash:'7c1a..3d0f'},
+  {tier:3,label:'T3 Sens.',tool:'service_restart',target:'linux-prod-01',verdict:'APPROVAL',cls:'warn',note:'Requires explicit opt-in or human gate.',hash:'3d0f..a82c'},
+  {tier:4,label:'T4 High',tool:'delete_host_path',target:'mac-studio-02',verdict:'DENY',cls:'deny',note:'Destructive action blocked without admin sign-off.',hash:'a82c..f19e'}
+];
+let simIdx=0,simSeq=104;
+function renderSim(){
+  const s=TIERS[simIdx];
+  const engineOn=on.oven;
+  const verdict=engineOn?s.verdict:'FAIL-CLOSED';
+  const cls=engineOn?s.cls:'deny';
+  const note=engineOn?s.note:'Policy engine offline → all calls denied.';
+  const cid='corr-'+((simSeq*2654435761)>>>0).toString(16).slice(0,8);
+  simEl.innerHTML=`<div class="sim-hdr"><span class="l">Policy simulator</span><em>${engineOn?'ENFORCING':'OFFLINE'}</em></div>
+    <div class="sim-tiers">${TIERS.map((t,i)=>`<button class="l" data-ti="${i}" aria-pressed="${i===simIdx}">${t.label}</button>`).join('')}</div>
+    <div class="sim-out"><div class="sim-verdict"><span>${s.tool}</span><span class="badge ${cls}">${verdict}</span></div>
+    <div class="sim-log">host: ${s.target}
+trace: ${cid}
+auth: Bearer [REDACTED]
+chain: sha256:${s.hash}
+→ ${note}</div></div>`;
+  simEl.querySelectorAll('[data-ti]').forEach(b=>b.onclick=()=>{simIdx=+b.dataset.ti;simSeq++;renderSim()});
+}
+renderSim();
+
 /* ---------- interface ---------- */
 const chips=$('#chips'),panel=$('#panel'),head=$('#head'),pinsEl=$('#pins'),hint=$('#hint');
 C.nodes.forEach((n,i)=>{if(i<2)return;const b=document.createElement('button');b.textContent=n.name;b.onclick=()=>go(i);n.chip=b;chips.append(b)});
 C.fx.forEach(f=>{const b=document.createElement('button');b.setAttribute('role','switch');b.setAttribute('aria-checked','true');b.innerHTML=`<span>${f.name}</span><i></i>`;b.onclick=()=>set(f.id,!on[f.id]);f.el=b;panel.append(b)});
-function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);if(id==='shelf')stock();dirty=true}
+function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);if(id==='shelf')stock();if(id==='oven')renderSim();dirty=true}
 document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{const m=b.dataset.m;if(m==='walk'){if(pos<1.5||(tw&&tw.to<2))go(lastRoom)}else go(+m)});
 let lastRoom=2;$('#logo').onclick=e=>{e.preventDefault();go(1)};
 const stack={};
@@ -493,18 +561,20 @@ function placeMap(){if(pos<1.3)return;const[x,y,r]=along(pos),m=C.map;me.setAttr
 let hinted=0;
 function ui(){const r=tw?tw.to:near(),n=C.nodes[r],walk=pos>1.3;
   if(mode!==(walk?'w':'m')){mode=walk?'w':'m';document.body.classList.toggle('walk',walk)}
+  simEl.classList.toggle('show',settled&&sharp>.9&&(nodeNow===5||nodeNow===6)&&!box.classList.contains('open'));
   if(r!==headNow){headNow=r;head.classList.remove('sw');void head.offsetWidth;head.firstChild.textContent=n.title;head.lastChild.textContent=n.text;head.classList.add('sw');
     if(r>1)lastRoom=r;C.nodes.forEach((N,i)=>N.chip&&N.chip.setAttribute('aria-current',i===r));
     if(W<821&&n.chip)chips.scrollTo({left:n.chip.offsetLeft-W/2+n.chip.offsetWidth/2,behavior:'smooth'});
     document.querySelectorAll('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m==='walk'?r>1:+b.dataset.m===r));
     C.fx.forEach(f=>f.el.hidden=!n.fx[f.id]);head.style.setProperty('--n',C.fx.filter(f=>n.fx[f.id]).length);panel.style.display=Object.keys(n.fx).length?'':'none'}
-  let h='';if(waiting!==false){const s=segs[waiting];h='Opening the route '+Math.round(100*(s.n?s.got/s.n:0))+'%'}else if(walk&&hinted<3)h=W<821?'Drag to look around':'to walk. Drag to look around.';
+  let h='';if(waiting!==false){const s=segs[waiting];h='Opening the route '+Math.round(100*(s.n?s.got/s.n:0))+'%'}else if(walk&&hinted<3)h=W<821?'Drag to look around':'to walk. Drag to look around. Keys 1–5 jump.';
   if(ui.h!==h){ui.h=h;hint.hidden=!h;if(h)hint.lastChild.textContent=h;hint.firstChild.style.display=waiting!==false||W<821?'none':''}}
 
-/* stack builder -> generates real jacxishipping/bridgeai3 quick-start commands */
+/* stack builder -> Shell CLI + .mcp.json tabs + docs links */
 const box=$('#box'),bb=$('#boxbtn');
+let qTab='cli';
 function buildCommands(K){
-  const keys=new Set(K.map(k=>stack[k].key));
+  const ks=new Set(K.map(k=>stack[k].key));
   const lines=[
     '# 1. Clone & start AI Bridge Control Plane (:8000)',
     'git clone https://github.com/jacxishipping/bridgeai3.git',
@@ -512,39 +582,75 @@ function buildCommands(K){
     'export AI_BRIDGE_ADMIN_TOKEN="$(python -c \'import secrets; print(secrets.token_urlsafe(32))\')"',
     'python -m ai_bridge.control'
   ];
-  if(keys.has('dashboard')){
+  if(ks.has('dashboard')){
     lines.push('','# React Web Dashboard (:5173)','npm --prefix apps/dashboard ci && npm --prefix apps/dashboard run dev');
   }
-  if(keys.has('mcp')){
+  if(ks.has('mcp')){
     lines.push('','# Local Stdio MCP Server (Claude / Cursor / Codex / Gemini CLI)','export AI_BRIDGE_WORKSPACE="$HOME/ai-bridge-workspace"','python -m ai_bridge.server');
   }
-  if(keys.has('oauth')){
-    lines.push('','# ChatGPT / Remote MCP (OAuth 2.1 Streamable HTTP)','# See integrations/ and deployment/ for OAuth gateway config');
+  if(ks.has('oauth')){
+    lines.push('','# Remote MCP with OAuth 2.1 Streamable HTTP (Claude Code CLI)','claude mcp add-json --scope project ai-bridge \'{"type":"http","url":"https://<your-origin>/mcp","oauth":{"scopes":"offline_access mcp read write"}}\'','claude mcp login ai-bridge');
   }
-  if(keys.has('windows')){
+  if(ks.has('windows')){
     lines.push('','# Windows .NET 9 WPF Client & Silent Installer','pwsh scripts/build_windows_installer.ps1','.\\dist\\windows\\AIBridgeSetup.exe --silent --control-url "http://127.0.0.1:8000" --token "<DEVICE_TOKEN>"');
   }
-  if(keys.has('linux')){
+  if(ks.has('linux')){
     lines.push('','# Linux Agent (1-command bare server or direct python)','curl -sSL https://raw.githubusercontent.com/jacxishipping/bridgeai3/main/magic-install.sh | sudo bash','# or: python agents/linux/agent_main.py --control-url http://127.0.0.1:8000 --device-token <TOKEN>');
   }
-  if(keys.has('macos')){
+  if(ks.has('macos')){
     lines.push('','# macOS Agent (Preview — launchd)','python agents/macos/agent_main.py --control-url http://127.0.0.1:8000 --device-token <TOKEN>');
   }
   return lines.join('\n');
 }
+function buildMcpJson(K){
+  const ks=new Set(K.map(k=>stack[k].key));
+  const cfg={mcpServers:{}};
+  if(ks.has('oauth')||!ks.has('mcp')){
+    cfg.mcpServers['ai-bridge-remote']={
+      type:'http',
+      url:'https://<your-origin>/mcp',
+      oauth:{scopes:'offline_access mcp read write'}
+    };
+  }
+  if(ks.has('mcp')){
+    cfg.mcpServers['ai-bridge-local']={
+      command:'python',
+      args:['-m','ai_bridge.server'],
+      env:{
+        AI_BRIDGE_WORKSPACE:'${HOME}/ai-bridge-workspace',
+        AI_BRIDGE_DISABLE_HOST_TOOLS:'1'
+      }
+    };
+  }
+  return JSON.stringify(cfg,null,2);
+}
+const docsHTML=()=>`<div class="docs">${DOCS.map(d=>`<a href="${d.url}" target="_blank" rel="noopener noreferrer">${d.label} ↗</a>`).join('')}</div>`;
 function stackUI(showCmds){
   const K=Object.keys(stack).filter(k=>stack[k].q>0),q=K.reduce((a,k)=>a+stack[k].q,0);$('#cnt').textContent=q;
   if(showCmds&&K.length){
-    const cmd=buildCommands(K);
-    box.innerHTML=`<h2 class="d">Quick start.</h2><p>Tailored setup commands for <strong>jacxishipping/bridgeai3</strong> (${q} selected). Run locally — nothing is executed from this page.</p><pre id="cmdout"></pre><div class="actions"><button class="cta l" id="cpy">Copy commands</button><button class="cta ghost l" id="back">Back to stack</button></div><div class="repo"><span>MIT License · v0.3.0</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">Open GitHub repo →</a></div>`;
-    $('#cmdout').textContent=cmd;
-    $('#cpy').onclick=async()=>{try{await navigator.clipboard.writeText(cmd);$('#cpy').textContent='Copied!';setTimeout(()=>{if($('#cpy'))$('#cpy').textContent='Copy commands'},1200)}catch{}};
+    const txt=qTab==='mcp'?buildMcpJson(K):buildCommands(K);
+    box.innerHTML=`<div class="box-body">
+      <h2 class="d">Quick start.</h2>
+      <p class="sub">Tailored for <strong>jacxishipping/bridgeai3</strong> (${q} selected). Run locally — nothing executes here.</p>
+      <div class="tabs" role="tablist"><button class="l" role="tab" data-tab="cli" aria-selected="${qTab==='cli'}">Shell CLI</button><button class="l" role="tab" data-tab="mcp" aria-selected="${qTab==='mcp'}">.mcp.json</button></div>
+      <pre id="cmdout"></pre>
+      ${docsHTML()}
+    </div>
+    <div class="box-foot">
+      <div class="actions"><button class="cta l" id="cpy">Copy ${qTab==='mcp'?'.mcp.json':'commands'}</button><button class="cta ghost l" id="back">Back to stack</button></div>
+      <div class="repo"><span>MIT License · v0.3.0</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">Open GitHub repo →</a></div>
+    </div>`;
+    $('#cmdout').textContent=txt;
+    box.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{qTab=b.dataset.tab;stackUI(true)});
+    $('#cpy').onclick=async()=>{try{await navigator.clipboard.writeText(txt);$('#cpy').textContent='Copied!';setTimeout(()=>{if($('#cpy'))$('#cpy').textContent='Copy '+(qTab==='mcp'?'.mcp.json':'commands')},1200)}catch{}};
     $('#back').onclick=()=>stackUI(false);
     return;
   }
   box.innerHTML=K.length
-    ?`<h2 class="d">Your stack</h2><ul>${K.map(k=>`<li><span>${k}</span><span class="qty"><button data-k="${k}" data-d="-1" aria-label="One less ${k}">−</button>${stack[k].q}<button data-k="${k}" data-d="1" aria-label="One more ${k}">+</button></span><span>${stack[k].tag}</span></li>`).join('')}</ul><div class="tot"><span>Components</span><span>${q}</span></div><button class="cta l" id="res">Generate install commands</button><div class="repo"><span>jacxishipping/bridgeai3</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub →</a></div>`
-    :`<h2 class="d">Build your stack.</h2><p>Walk to the Agent hub, Host fleet, or Audit vault and tap a dot to assemble your AI Bridge v0.3.0 setup.</p><br><button class="cta l" id="toc">Go to Agent hub</button><div class="repo"><span>jacxishipping/bridgeai3</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub →</a></div>`;
+    ?`<div class="box-body"><h2 class="d">Your stack</h2><ul>${K.map(k=>`<li><span>${k}</span><span class="qty"><button data-k="${k}" data-d="-1" aria-label="One less ${k}">−</button>${stack[k].q}<button data-k="${k}" data-d="1" aria-label="One more ${k}">+</button></span><span>${stack[k].tag}</span></li>`).join('')}</ul>${docsHTML()}</div>
+      <div class="box-foot"><div class="tot"><span>Components</span><span>${q}</span></div><button class="cta l" id="res">Generate install & .mcp.json</button><div class="repo"><span>jacxishipping/bridgeai3</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub →</a></div></div>`
+    :`<div class="box-body"><h2 class="d">Build your stack.</h2><p class="sub">Walk to the Agent hub, Host fleet, or Audit vault and tap a dot to assemble your AI Bridge v0.3.0 setup.</p>${docsHTML()}</div>
+      <div class="box-foot"><button class="cta l" id="toc">Go to Agent hub</button><div class="repo"><span>jacxishipping/bridgeai3</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub →</a></div></div>`;
   box.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{stack[b.dataset.k].q+=+b.dataset.d;stackUI(false)});
   const r=$('#res');if(r)r.onclick=()=>stackUI(true);
   const t=$('#toc');if(t)t.onclick=()=>{openBox(false);go(3)}
@@ -561,7 +667,11 @@ cv.addEventListener('pointermove',e=>{mouse.x=e.clientX/W-.5;mouse.y=e.clientY/H
 const end=()=>{if(drag&&drag.m<6)closePins();drag=null;cv.classList.remove('drag');if(nodeNow<=1)look.tx=look.ty=0};
 cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
 cv.addEventListener('wheel',e=>{e.preventDefault();if(pos<1||(tw&&tw.to<1))return;if(tw){if(tw.t>.15)return;tw=null}closePins();vel=clamp(vel-(-e.deltaY)*.0011,-.42,.42);wheelT=.12;hinted++},{passive:false});
-addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;if(e.code==='Escape'){if(box.classList.contains('open'))openBox(false);else if(document.querySelector('.pin.open'))closePins();else go(1);return}
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;
+  if(e.code==='Escape'){if(box.classList.contains('open'))openBox(false);else if(document.querySelector('.pin.open'))closePins();else go(1);return}
+  if(e.key>='1'&&e.key<='5'){go(+e.key+1);return}
+  if(e.key==='0'||e.code==='KeyT'){go(0);return}
+  if(e.code==='KeyV'){go(1);return}
   if(/^(Key[WASD]|Arrow)/.test(e.code)){e.preventDefault();if(!keys[e.code]){keys[e.code]=1;if(/W|S|Up|Down/.test(e.code))closePins();hinted++}}});
 addEventListener('keyup',e=>{keys[e.code]=0});addEventListener('blur',()=>{for(const k in keys)keys[k]=0});
 
