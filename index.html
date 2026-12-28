@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AI Bridge (v0.3.0) — Universal AI-to-Computer Control Platform</title>
 <meta name="description" content="AI Bridge (jacxishipping/bridgeai3) connects authorized AI assistants and coding agents to Linux, Windows, and macOS computers through a single, policy-enforced, end-to-end audited control plane.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://jacxishipping.github.io/bridgeai3/">
+<meta property="og:title" content="AI Bridge (v0.3.0) — Walk the Control Plane">
+<meta property="og:description" content="Interactive 3D walk-in tour of AI Bridge: OAuth 2.1 Streamable HTTP, MCP agents, 4-tier fail-closed policy engine, and hash-chained audit vault.">
+<meta property="og:image" content="https://jacxishipping.github.io/bridgeai3/assets/og-card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="AI Bridge (v0.3.0) — Walk the Control Plane">
+<meta name="twitter:description" content="Interactive 3D walk-in tour of AI Bridge (jacxishipping/bridgeai3): 4-tier fail-closed policy, OAuth 2.1, and hash-chained audit.">
+<meta name="twitter:image" content="https://jacxishipping.github.io/bridgeai3/assets/og-card.jpg">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231B2A4A'/><circle cx='16' cy='16' r='7' fill='%237DD3FC'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -43,6 +54,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .modes button{padding:0 calc(22*var(--u));border-radius:99px;font-size:calc(14.5*var(--u));color:var(--cocoa);transition:background .3s,color .3s}
 .modes button[aria-pressed=true]{background:var(--cocoa);color:var(--cream)}
 .modes button:not([aria-pressed=true]):hover{background:rgba(27,42,74,.1)}
+.modes button.tourbtn{border-left:1px solid var(--line);border-radius:0 99px 99px 0;margin-left:calc(2*var(--u));padding:0 calc(16*var(--u))}
+.modes button.tourbtn[aria-pressed=true]{border-radius:99px;border-left-color:transparent;background:var(--ok);color:#fff}
 .boxbtn{right:calc(40*var(--u));top:calc(22*var(--u));height:calc(44*var(--u));padding:0 calc(8*var(--u)) 0 calc(20*var(--u));border-radius:99px;background:var(--cocoa);color:var(--cream);font-size:calc(14.5*var(--u));display:flex;align-items:center;gap:calc(12*var(--u));transition:background .3s}
 .boxbtn:hover{background:var(--ink)}
 .boxbtn b{min-width:calc(28*var(--u));height:calc(28*var(--u));border-radius:99px;background:var(--butter);color:var(--ink);display:grid;place-items:center;font-variant-numeric:tabular-nums}
@@ -96,6 +109,11 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .sim-verdict .badge.warn{background:var(--warn)}
 .sim-verdict .badge.deny{background:var(--deny)}
 .sim-log{opacity:.9;white-space:pre-wrap;word-break:break-word}
+.sim-acts{display:grid;grid-template-columns:1fr 1fr;gap:calc(6*var(--u));margin-top:calc(8*var(--u))}
+.sim-acts button{height:calc(28*var(--u));border-radius:99px;font-size:calc(11*var(--u));background:rgba(27,42,74,.1);color:var(--cocoa);transition:background .2s,color .2s}
+.sim-acts button:hover{background:var(--cocoa);color:var(--cream)}
+.sim-acts button.bad{background:rgba(185,28,28,.12);color:var(--deny)}
+.sim-acts button.bad:hover{background:var(--deny);color:#fff}
 
 .pin{position:fixed;left:0;top:0;z-index:4;width:0;height:0;will-change:transform;transition:opacity .3s}
 .pin.off{opacity:0;pointer-events:none;visibility:hidden}
@@ -173,7 +191,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 <div class="shade"></div>
 <a class="ui logo d" style="text-decoration:none" href="#" id="logo">AI Bridge</a>
 <a class="ui repopill" href="https://github.com/jacxishipping/bridgeai3" target="_blank" rel="noopener noreferrer">jacxishipping/bridgeai3 · v0.3.0</a>
-<nav class="ui card modes l" aria-label="View"><button data-m="1">3D view</button><button data-m="walk">Walk</button><button data-m="0">Topology</button></nav>
+<nav class="ui card modes l" aria-label="View"><button data-m="1">3D view</button><button data-m="walk">Walk</button><button data-m="0">Topology</button><button id="autotour" class="tourbtn" aria-pressed="false" title="Guided auto-tour through all stations">▶ Tour</button></nav>
 <button class="ui boxbtn l" id="boxbtn" aria-expanded="false">Your stack<b id="cnt">0</b></button>
 <header class="ui head" id="head" aria-live="polite"><h1 class="d"></h1><p></p></header>
 <div class="ui card panel" id="panel" role="group" aria-label="Control plane switches"></div>
@@ -194,6 +212,7 @@ const DOCS=[
 ];
 
 const C={
+  "slugs":["topology","3d-view","oauth-gateway","agent-hub","host-fleet","policy-engine","audit-vault"],
   "nodes":[
     {
       "name":"Topology",
@@ -514,23 +533,30 @@ const TIERS=[
   {tier:3,label:'T3 Sens.',tool:'service_restart',target:'linux-prod-01',verdict:'APPROVAL',cls:'warn',note:'Requires explicit opt-in or human gate.',hash:'3d0f..a82c'},
   {tier:4,label:'T4 High',tool:'delete_host_path',target:'mac-studio-02',verdict:'DENY',cls:'deny',note:'Destructive action blocked without admin sign-off.',hash:'a82c..f19e'}
 ];
-let simIdx=0,simSeq=104;
+let simIdx=0,simSeq=104,auditState='idle';
 function renderSim(){
   const s=TIERS[simIdx];
   const engineOn=on.oven;
-  const verdict=engineOn?s.verdict:'FAIL-CLOSED';
-  const cls=engineOn?s.cls:'deny';
-  const note=engineOn?s.note:'Policy engine offline → all calls denied.';
+  const tampered=auditState==='tampered';
+  const verdict=tampered?'CHAIN BROKEN':engineOn?s.verdict:'FAIL-CLOSED';
+  const cls=tampered?'deny':engineOn?s.cls:'deny';
   const cid='corr-'+((simSeq*2654435761)>>>0).toString(16).slice(0,8);
-  simEl.innerHTML=`<div class="sim-hdr"><span class="l">Policy simulator</span><em>${engineOn?'ENFORCING':'OFFLINE'}</em></div>
+  let extra='';
+  if(auditState==='verified')extra='\nGET /api/audit/verify → 200 OK (4/4 valid)';
+  else if(tampered)extra='\nGET /api/audit/verify → 409 MISMATCH at #2\n  expected 7c1a != dead (tamper detected)';
+  const note=tampered?'Tampered audit entry rejected by chain check.':engineOn?s.note:'Policy engine offline → all calls denied.';
+  simEl.innerHTML=`<div class="sim-hdr"><span class="l">Policy simulator</span><em>${tampered?'ALERT':engineOn?'ENFORCING':'OFFLINE'}</em></div>
     <div class="sim-tiers">${TIERS.map((t,i)=>`<button class="l" data-ti="${i}" aria-pressed="${i===simIdx}">${t.label}</button>`).join('')}</div>
     <div class="sim-out"><div class="sim-verdict"><span>${s.tool}</span><span class="badge ${cls}">${verdict}</span></div>
     <div class="sim-log">host: ${s.target}
 trace: ${cid}
 auth: Bearer [REDACTED]
-chain: sha256:${s.hash}
-→ ${note}</div></div>`;
-  simEl.querySelectorAll('[data-ti]').forEach(b=>b.onclick=()=>{simIdx=+b.dataset.ti;simSeq++;renderSim()});
+chain: sha256:${tampered?'dead..bad0':s.hash}
+→ ${note}${extra}</div></div>
+    <div class="sim-acts"><button class="l" id="simVerify">Verify chain</button><button class="l bad" id="simTamper">${tampered?'Reset chain':'Simulate tamper'}</button></div>`;
+  simEl.querySelectorAll('[data-ti]').forEach(b=>b.onclick=()=>{simIdx=+b.dataset.ti;simSeq++;auditState='idle';renderSim()});
+  $('#simVerify').onclick=()=>{auditState='verified';renderSim()};
+  $('#simTamper').onclick=()=>{auditState=tampered?'verified':'tampered';renderSim()};
 }
 renderSim();
 
@@ -539,8 +565,18 @@ const chips=$('#chips'),panel=$('#panel'),head=$('#head'),pinsEl=$('#pins'),hint
 C.nodes.forEach((n,i)=>{if(i<2)return;const b=document.createElement('button');b.textContent=n.name;b.onclick=()=>go(i);n.chip=b;chips.append(b)});
 C.fx.forEach(f=>{const b=document.createElement('button');b.setAttribute('role','switch');b.setAttribute('aria-checked','true');b.innerHTML=`<span>${f.name}</span><i></i>`;b.onclick=()=>set(f.id,!on[f.id]);f.el=b;panel.append(b)});
 function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);if(id==='shelf')stock();if(id==='oven')renderSim();dirty=true}
-document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{const m=b.dataset.m;if(m==='walk'){if(pos<1.5||(tw&&tw.to<2))go(lastRoom)}else go(+m)});
-let lastRoom=2;$('#logo').onclick=e=>{e.preventDefault();go(1)};
+document.querySelectorAll('.modes button[data-m]').forEach(b=>b.onclick=()=>{stopTour();const m=b.dataset.m;if(m==='walk'){if(pos<1.5||(tw&&tw.to<2))go(lastRoom)}else go(+m)});
+let lastRoom=2;$('#logo').onclick=e=>{e.preventDefault();stopTour();go(1)};
+/* Auto-Tour & Deep-Linkable Hash URLs */
+const tourBtn=$('#autotour');let tourOn=false,tourTimer=null;
+function stopTour(){if(!tourOn)return;tourOn=false;clearTimeout(tourTimer);tourBtn.setAttribute('aria-pressed','false');tourBtn.textContent='▶ Tour'}
+function stepTour(){if(!tourOn)return;if(tw){tourTimer=setTimeout(stepTour,350);return}
+  const nxt=nodeNow<2?2:nodeNow<LAST?nodeNow+1:1;
+  go(nxt);
+  if(nxt===1){tourTimer=setTimeout(()=>stopTour(),2800)}else{tourTimer=setTimeout(stepTour,4200)}}
+tourBtn.onclick=()=>{if(tourOn){stopTour();return}tourOn=true;tourBtn.setAttribute('aria-pressed','true');tourBtn.textContent='■ Stop';openBox(false);closePins();go(nodeNow<2?2:nodeNow<LAST?nodeNow+1:2);tourTimer=setTimeout(stepTour,4200)};
+const hashNode=()=>{const h=location.hash.replace(/^#/,'').toLowerCase();const i=C.slugs.indexOf(h);return i>=0?i:-1};
+addEventListener('hashchange',()=>{const i=hashNode();if(i>=0&&i!==nodeNow){stopTour();go(i)}});
 const stack={};
 C.nodes.forEach((n,i)=>n.pins.forEach(p=>{const e=document.createElement('div');e.className='pin off';p.el=e;
   if(p.to!==undefined){e.innerHTML=`<button class="tag l">${C.nodes[p.to].name}</button>`;e.firstChild.onclick=()=>go(p.to)}
@@ -565,7 +601,8 @@ function ui(){const r=tw?tw.to:near(),n=C.nodes[r],walk=pos>1.3;
   if(r!==headNow){headNow=r;head.classList.remove('sw');void head.offsetWidth;head.firstChild.textContent=n.title;head.lastChild.textContent=n.text;head.classList.add('sw');
     if(r>1)lastRoom=r;C.nodes.forEach((N,i)=>N.chip&&N.chip.setAttribute('aria-current',i===r));
     if(W<821&&n.chip)chips.scrollTo({left:n.chip.offsetLeft-W/2+n.chip.offsetWidth/2,behavior:'smooth'});
-    document.querySelectorAll('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m==='walk'?r>1:+b.dataset.m===r));
+    document.querySelectorAll('.modes button[data-m]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m==='walk'?r>1:+b.dataset.m===r));
+    if(C.slugs[r]&&location.hash!=='#'+C.slugs[r])history.replaceState(null,'','#'+C.slugs[r]);
     C.fx.forEach(f=>f.el.hidden=!n.fx[f.id]);head.style.setProperty('--n',C.fx.filter(f=>n.fx[f.id]).length);panel.style.display=Object.keys(n.fx).length?'':'none'}
   let h='';if(waiting!==false){const s=segs[waiting];h='Opening the route '+Math.round(100*(s.n?s.got/s.n:0))+'%'}else if(walk&&hinted<3)h=W<821?'Drag to look around':'to walk. Drag to look around. Keys 1–5 jump.';
   if(ui.h!==h){ui.h=h;hint.hidden=!h;if(h)hint.lastChild.textContent=h;hint.firstChild.style.display=waiting!==false||W<821?'none':''}}
@@ -660,14 +697,14 @@ bb.onclick=()=>openBox(!box.classList.contains('open'));stackUI(false);stock();
 
 /* ---------- input ---------- */
 let drag=null;
-cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,lx:look.tx,ly:look.ty,m:0};cv.setPointerCapture(e.pointerId);cv.classList.add('drag');openBox(false)});
+cv.addEventListener('pointerdown',e=>{stopTour();drag={x:e.clientX,y:e.clientY,lx:look.tx,ly:look.ty,m:0};cv.setPointerCapture(e.pointerId);cv.classList.add('drag');openBox(false)});
 cv.addEventListener('pointermove',e=>{mouse.x=e.clientX/W-.5;mouse.y=e.clientY/H-.5;if(!drag)return;const v=view();drag.m=Math.max(drag.m,Math.hypot(e.clientX-drag.x,e.clientY-drag.y));
   if(nodeNow<=1&&pos<=1.01){look.tx=drag.lx-(e.clientX-drag.x)/W*2;look.ty=drag.ly-(e.clientY-drag.y)/H*2}
   else{look.tx=drag.lx-(e.clientX-drag.x)/v.fw*1.15;look.ty=drag.ly-(e.clientY-drag.y)/(v.fw*9/16)*1.15}if(drag.m>30&&pos>1.5)hinted=Math.max(hinted,3)});
 const end=()=>{if(drag&&drag.m<6)closePins();drag=null;cv.classList.remove('drag');if(nodeNow<=1)look.tx=look.ty=0};
 cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
-cv.addEventListener('wheel',e=>{e.preventDefault();if(pos<1||(tw&&tw.to<1))return;if(tw){if(tw.t>.15)return;tw=null}closePins();vel=clamp(vel-(-e.deltaY)*.0011,-.42,.42);wheelT=.12;hinted++},{passive:false});
-addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;
+cv.addEventListener('wheel',e=>{e.preventDefault();stopTour();if(pos<1||(tw&&tw.to<1))return;if(tw){if(tw.t>.15)return;tw=null}closePins();vel=clamp(vel-(-e.deltaY)*.0011,-.42,.42);wheelT=.12;hinted++},{passive:false});
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;stopTour();
   if(e.code==='Escape'){if(box.classList.contains('open'))openBox(false);else if(document.querySelector('.pin.open'))closePins();else go(1);return}
   if(e.key>='1'&&e.key<='5'){go(+e.key+1);return}
   if(e.key==='0'||e.code==='KeyT'){go(0);return}
@@ -678,8 +715,10 @@ addEventListener('keyup',e=>{keys[e.code]=0});addEventListener('blur',()=>{for(c
 /* ---------- run ---------- */
 let t0=0;function frame(now){const dt=Math.min(.05,(now-t0)/1000||.016);t0=now;const mv=step(dt);pump(mv);if(dirty){dirty=false;draw()}ui();requestAnimationFrame(frame)}
 const veil=$('#veil'),bar=veil.firstElementChild;let vp=0;const prog=setInterval(()=>{vp+=(90-vp)*.06;bar.style.setProperty('--p',vp+'%')},50);
-still(1,'base').ready.then(()=>document.fonts.ready).then(()=>{clearInterval(prog);bar.style.setProperty('--p','100%');setTimeout(()=>veil.classList.add('go'),160);next();
-  const q=[];Object.keys(C.nodes[1].fx).forEach(f=>q.push([1,f]));for(const i of[2,3,4,5,6,0]){q.push([i,'base']);Object.keys(C.nodes[i].fx).forEach(f=>q.push([i,f]))}
+const startNode=(()=>{const h=hashNode();return h>=0?h:1})();
+pos=startNode;nodeNow=startNode;if(startNode>1)lastRoom=startNode;
+still(startNode,'base').ready.then(()=>document.fonts.ready).then(()=>{clearInterval(prog);bar.style.setProperty('--p','100%');setTimeout(()=>veil.classList.add('go'),160);next();
+  const q=[];Object.keys(C.nodes[startNode].fx).forEach(f=>q.push([startNode,f]));for(const i of[1,2,3,4,5,6,0]){if(i===startNode)continue;q.push([i,'base']);Object.keys(C.nodes[i].fx).forEach(f=>q.push([i,f]))}
   (async()=>{for(let i=0;i<q.length;i+=3)await Promise.all(q.slice(i,i+3).map(([n,f])=>still(n,f).ready))})()});
 requestAnimationFrame(frame);
 window.__tour={go,set,segs,stills,get pos(){return pos},get settled(){return settled&&sharp===1},look};
