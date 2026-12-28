@@ -419,8 +419,14 @@
                                                             <TextBlock Text="Endpoint &amp; Credential Controls" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                                                         </StackPanel>
                                                         <TextBlock x:Name="OverviewEndpointText" Text="https://clideos.us" FontSize="12" FontFamily="Consolas" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" Margin="0,5,0,0"/>
+                                                        <TextBlock x:Name="OverviewConnectionDetailText" Text="Poller stopped · use Run Diagnostics or Repair Connection" FontSize="10.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,5,0,0"
+                                                                   AutomationProperties.Name="Connection component health summary"/>
                                                     </StackPanel>
                                                     <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <Button Content="Run Diagnostics" Style="{StaticResource BtnStyle}" Click="OnRunConnectionDiagnosticsClick" Margin="0,2,8,2"
+                                                                AutomationProperties.Name="Run connection component diagnostics"/>
+                                                        <Button Content="Repair Connection" Style="{StaticResource BtnStyle}" Click="OnRepairConnectionClick" Margin="0,2,8,2"
+                                                                AutomationProperties.Name="Repair control plane and native supervisor connection"/>
                                                         <Button Content="Rotate Token" Style="{StaticResource BtnStyle}" Click="OnRotateTokenClick" Margin="0,2,8,2"/>
                                                         <Button Content="Sync Policy" Style="{StaticResource BtnStyle}" Click="OnSyncPolicyClick" Margin="0,2,0,2"/>
                                                     </WrapPanel>
@@ -554,6 +560,7 @@
                                             <Button x:Name="TaskFilterSuccBtn" Content="Succeeded" Style="{StaticResource ChipBtnStyle}" Click="OnTaskFilterClick" Tag="succeeded" Margin="0,2,4,2"/>
                                             <Button x:Name="TaskFilterFailBtn" Content="Failed" Style="{StaticResource ChipBtnStyle}" Click="OnTaskFilterClick" Tag="failed" Margin="0,2,4,2"/>
                                             <Button x:Name="TaskFilterCancBtn" Content="Cancelled" Style="{StaticResource ChipBtnStyle}" Click="OnTaskFilterClick" Tag="cancelled" Margin="0,2,0,2"/>
+                                            <Button x:Name="TaskFilterDeniedBtn" Content="Denied" Style="{StaticResource ChipBtnStyle}" Click="OnTaskFilterClick" Tag="denied" Margin="0,2,0,0"/>
                                         </WrapPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBox x:Name="TaskSearchBox" Width="280" Style="{StaticResource FieldStyle}" Tag="Filter by task ID or tool..." TextChanged="OnTaskSearchChanged" Margin="0,0,8,0"/>
@@ -1117,6 +1124,12 @@
                                                         <Button Grid.Column="1" Content="Browse..." Style="{StaticResource BtnStyle}" Click="OnBrowseScreenshotDirClick" Margin="8,0,0,0"/>
                                                     </Grid>
 
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                                        <TextBlock Text="Screenshot retention (days; 0 = keep forever)" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                        <TextBox x:Name="SetScreenshotRetentionDaysBox" Width="90" Style="{StaticResource FieldStyle}" FontFamily="Consolas"
+                                                                 AutomationProperties.Name="Screenshot retention in days"/>
+                                                    </StackPanel>
+
                                                     <TextBlock Text="Workstation Tags (press Enter to add)" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6"/>
                                                     <WrapPanel Margin="0,0,0,14" VerticalAlignment="Center">
                                                         <ItemsControl x:Name="SetTagsItems">
@@ -1422,7 +1435,18 @@
                                                     <TextBlock Text="Custom Update Manifest URL (optional override)" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6"/>
                                                     <TextBox x:Name="SetUpdateManifestUrlBox" Style="{StaticResource FieldStyle}" FontFamily="Consolas" Tag="https://.../api/updates/manifest" Margin="0,0,0,12"/>
 
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                                        <TextBlock Text="Release Channel" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                        <ComboBox x:Name="SetUpdateChannelCombo" Style="{StaticResource SaaSComboBoxStyle}" Width="180" SelectedIndex="0"
+                                                                  AutomationProperties.Name="Update release channel">
+                                                            <ComboBoxItem Content="Stable" Tag="stable"/>
+                                                            <ComboBoxItem Content="Preview" Tag="preview"/>
+                                                        </ComboBox>
+                                                    </StackPanel>
+
                                                     <CheckBox x:Name="SetAutoCheckUpdatesChk" Style="{StaticResource ToggleSwitchStyle}" Content="Check for signed releases automatically on startup" Margin="0,0,0,12"/>
+                                                    <CheckBox x:Name="SetAutoRotateTokenChk" Style="{StaticResource ToggleSwitchStyle}" Content="Rotate the enrolled device token automatically every 7 days" Margin="0,0,0,12"
+                                                              AutomationProperties.Name="Automatically rotate device token every seven days"/>
 
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
@@ -2241,7 +2265,7 @@
                     <StackPanel>
                         <TextBlock Text="WORKSTATION APPROVAL REQUIRED" FontSize="11" FontWeight="SemiBold" Foreground="#F59E0B"/>
                         <TextBlock x:Name="ApprovalTitleText" Text="Task Execution Request" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,4,0,6"/>
-                        <TextBlock Text="Approve Once allows only this request. Always Allow turns off future local approval and mutating-function prompts until you re-enable them in Security &amp; Policy."
+                        <TextBlock Text="Approve Once allows only this request. Approve Tool for Session remembers that tool until the app restarts. Always Allow turns off future local approval and mutating-function prompts."
                                    FontSize="12" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                         <Border Background="{DynamicResource ConsoleCardBg}" BorderBrush="#1A1E2B" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
                             <TextBox x:Name="ApprovalArgsBox" Height="150" Background="Transparent" Foreground="#CBD5E1"
@@ -2252,6 +2276,8 @@
                             <Button Content="Deny" Style="{StaticResource DangerBtnStyle}" Click="OnDenyLocalApprovalClick" Margin="0,0,8,0"/>
                             <Button Content="Approve Once" Style="{StaticResource BtnStyle}" Click="OnApproveLocalApprovalClick" Margin="0,0,8,0"
                                     ToolTip="Allow this single request only"/>
+                            <Button Content="Approve Tool for Session" Style="{StaticResource BtnStyle}" Click="OnApproveToolForSessionClick" Margin="0,0,8,0"
+                                    ToolTip="Allow future requests for this tool until the app closes"/>
                             <Button Content="Always Allow…" Style="{StaticResource PrimaryBtnStyle}" Click="OnApproveAlwaysLocalApprovalClick"
                                     ToolTip="Disable future approval prompts on this device (confirmation required)"/>
                         </StackPanel>

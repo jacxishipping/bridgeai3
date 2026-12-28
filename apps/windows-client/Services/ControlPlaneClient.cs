@@ -36,6 +36,10 @@ public sealed class ControlPlaneClient : IDisposable
     public bool IsRunning => _cts is not null && !_cts.IsCancellationRequested;
     public bool IsPaused { get; private set; }
     public bool IsEmergencyStopActive { get; private set; }
+    public int ReconnectAttempt { get; private set; }
+    public DateTimeOffset? LastHeartbeatUtc { get; private set; }
+    public DateTimeOffset? LastPollUtc { get; private set; }
+    public DateTimeOffset? LastWebSocketConnectedUtc { get; private set; }
 
     public event Action<string, string>? LogMessage;
     public event Action<string, string>? StatusChanged;
@@ -307,12 +311,15 @@ public sealed class ControlPlaneClient : IDisposable
         string controlUrl,
         string currentVersion,
         CancellationToken ct = default,
-        string? customManifestUrl = null)
+        string? customManifestUrl = null,
+        string updateChannel = "stable")
     {
         var baseUrl = NormalizeUrl(controlUrl);
         var manifestUrl = string.IsNullOrWhiteSpace(customManifestUrl)
             ? $"{baseUrl}/api/updates/manifest"
             : customManifestUrl.Trim();
+        manifestUrl += (manifestUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?") +
+                       "channel=" + Uri.EscapeDataString(string.IsNullOrWhiteSpace(updateChannel) ? "stable" : updateChannel.Trim());
         try
         {
             using var resp = await _http.GetAsync(manifestUrl, ct);
@@ -326,9 +333,13 @@ public sealed class ControlPlaneClient : IDisposable
             var root = doc.RootElement;
             var ver = root.TryGetProperty("version", out var vEl) ? vEl.GetString() ?? currentVersion : currentVersion;
             var hasSig = root.TryGetProperty("signature", out var sEl) && !string.IsNullOrWhiteSpace(sEl.GetString());
+            if (ver != currentVersion && !hasSig)
+            {
+                return (false, currentVersion, $"Update v{ver} refused: release manifest is unsigned.");
+            }
             var status = ver == currentVersion
                 ? $"Up to date (v{currentVersion})"
-                : $"Update available: v{ver} (signed: {(hasSig ? "Ed25519" : "unsigned")})";
+                : $"Signed update available: v{ver} (Ed25519). Download and install through the signed release installer.";
             return (true, ver, status);
         }
         catch (Exception ex)
@@ -609,6 +620,7 @@ public sealed class ControlPlaneClient : IDisposable
                 }
                 if (resp.IsSuccessStatusCode)
                 {
+                    LastHeartbeatUtc = DateTimeOffset.UtcNow;
                     var hbBody = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
                     using var hbDoc = JsonDocument.Parse(hbBody);
                     var hbRoot = hbDoc.RootElement;
@@ -667,6 +679,7 @@ public sealed class ControlPlaneClient : IDisposable
                     ws.Options.SetRequestHeader("X-Tenant-ID", config.TenantId);
                 }
                 await ws.ConnectAsync(new Uri(wsUrl), ct);
+                LastWebSocketConnectedUtc = DateTimeOffset.UtcNow;
                 LogMessage?.Invoke("ok", "WebSocket side-channel connected.");
 
                 var buf = new byte[4096];
@@ -738,6 +751,8 @@ public sealed class ControlPlaneClient : IDisposable
                 }
 
                 backoffAttempt = 0;
+                ReconnectAttempt = 0;
+                LastPollUtc = DateTimeOffset.UtcNow;
                 StatusChanged?.Invoke(IsPaused ? "Paused" : "Connected", IsPaused ? "warn" : "ok");
 
                 var body = await resp.Content.ReadAsStringAsync(ct);
@@ -769,6 +784,7 @@ public sealed class ControlPlaneClient : IDisposable
             catch (Exception ex)
             {
                 backoffAttempt++;
+                ReconnectAttempt = backoffAttempt;
                 StatusChanged?.Invoke("Reconnecting", "warn");
                 LogMessage?.Invoke("warn", $"Poll error: {ex.Message}");
                 try { await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, 2 * backoffAttempt)), ct); } catch { return; }

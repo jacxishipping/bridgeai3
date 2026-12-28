@@ -89,6 +89,9 @@ public partial class MainWindow : Window
     private readonly TextBlock[] _navIcons;
     private readonly List<PaletteCommand> _paletteCommands = new();
     private TaskCompletionSource<bool>? _pendingApprovalTcs;
+    private string _pendingApprovalTool = "";
+    private readonly HashSet<string> _sessionApprovedTools = new(StringComparer.OrdinalIgnoreCase);
+    private DateTimeOffset _lastSupervisorRepairUtc = DateTimeOffset.MinValue;
     private Views.QuickCommandOverlayWindow? _quickOverlay;
     private HwndSource? _hwndSource;
     private const int HotkeyQuickCommandId = 0xA1B2;
@@ -222,6 +225,7 @@ public partial class MainWindow : Window
         LoadHardwareInfo();
         LoadConfigIntoUi();
         RefreshMonitorList();
+        PruneExpiredScreenshots();
         LoadSavedCaptureHistory(screenshotDir);
         RefreshTaskGrid();
         RefreshProcessesGrid();
@@ -242,6 +246,7 @@ public partial class MainWindow : Window
             SetAgentButtonState(running: true, paused: false);
             _pillarSyncTimer.Start();
         }
+        _ = RotateTokenIfDueAsync();
         if (_config.AutoCheckUpdates)
         {
             OnCheckUpdatesClick(this, new RoutedEventArgs());
@@ -1001,6 +1006,7 @@ public partial class MainWindow : Window
         // General
         SetWorkspaceBox.Text = _config.Workspace;
         SetScreenshotDirBox.Text = _config.ScreenshotDirectory;
+        SetScreenshotRetentionDaysBox.Text = Math.Clamp(_config.ScreenshotRetentionDays, 0, 365).ToString();
         SetAutoStartChk.IsChecked = _configService.IsAutoStartEnabled();
         SetMinimizeToTrayChk.IsChecked = _config.MinimizeToTray;
         SetNotificationsChk.IsChecked = _config.NotificationsEnabled;
@@ -1088,6 +1094,8 @@ public partial class MainWindow : Window
         // Advanced
         SetUpdateManifestUrlBox.Text = _config.UpdateManifestUrl;
         SetAutoCheckUpdatesChk.IsChecked = _config.AutoCheckUpdates;
+        SelectComboByTag(SetUpdateChannelCombo, _config.UpdateChannel, 0);
+        SetAutoRotateTokenChk.IsChecked = _config.AutoRotateToken;
     }
 
     private static void SelectComboByTag(System.Windows.Controls.ComboBox combo, string? tag, int fallbackIndex = 0)
@@ -1146,6 +1154,35 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PruneExpiredScreenshots()
+    {
+        if (_config.ScreenshotRetentionDays <= 0 || !Directory.Exists(_config.ScreenshotDirectory))
+        {
+            return;
+        }
+        var cutoff = DateTime.UtcNow.AddDays(-_config.ScreenshotRetentionDays);
+        int removed = 0;
+        foreach (var file in Directory.EnumerateFiles(_config.ScreenshotDirectory, "*", SearchOption.TopDirectoryOnly))
+        {
+            var extension = System.IO.Path.GetExtension(file).ToLowerInvariant();
+            if (extension is not (".png" or ".jpg" or ".jpeg" or ".webp")) continue;
+            if (File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+            try
+            {
+                File.Delete(file);
+                removed++;
+            }
+            catch (Exception ex)
+            {
+                AppendLog("warn", $"Could not prune expired screenshot '{System.IO.Path.GetFileName(file)}': {ex.Message}");
+            }
+        }
+        if (removed > 0)
+        {
+            AppendLog("info", $"Pruned {removed} screenshot(s) older than {_config.ScreenshotRetentionDays} day(s).");
+        }
+    }
+
     private void SetAgentButtonState(bool running, bool paused)
     {
         HeaderAgentIcon.Text = running ? "\uE71A" : "\uE768";
@@ -1176,6 +1213,12 @@ public partial class MainWindow : Window
         TopStatusText.Foreground = tone == "muted" ? mutedTextBrush : brush;
         UpdatePulseBeacon(tone == "ok");
         SetAgentButtonState(_client.IsRunning, _client.IsPaused);
+        if (OverviewConnectionDetailText is not null)
+        {
+            OverviewConnectionDetailText.Text = _client.IsRunning
+                ? $"Polling attempt {_client.ReconnectAttempt} · heartbeat {_client.LastHeartbeatUtc?.ToLocalTime().ToString("HH:mm:ss") ?? "not seen"}"
+                : "Poller stopped · use Run Diagnostics or Repair Connection";
+        }
         RefreshLocalAgentsSummary();
         if (_client.IsRunning && !_pillarSyncTimer.IsEnabled)
         {
@@ -1391,7 +1434,9 @@ public partial class MainWindow : Window
              (_taskFilter == "succeeded" && string.Equals(t.Status, "completed", StringComparison.OrdinalIgnoreCase))) &&
             (string.IsNullOrEmpty(q) ||
              t.Id.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-             t.Tool.Contains(q, StringComparison.OrdinalIgnoreCase)))
+             t.Tool.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+             t.Status.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+             t.Timestamp.Contains(q, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
         int totalPages = Math.Max(1, (int)Math.Ceiling(filtered.Count / (double)TaskPageSize));
@@ -1446,6 +1491,21 @@ public partial class MainWindow : Window
         bool pipeOk = NamedPipeBridge.IsDesktopAgentAvailable();
         MonPipeStatusText.Text = pipeOk ? $"Desktop pipe: Connected ({NamedPipeBridge.PipeName})" : "Desktop pipe: Offline";
         MonPipeStatusText.Foreground = new SolidColorBrush(pipeOk ? ColorFromHex(16, 185, 129) : ColorFromHex(100, 116, 139));
+        if (!pipeOk &&
+            _config.CppAgent.AutoStartSupervisor &&
+            !string.IsNullOrWhiteSpace(_deviceToken) &&
+            DateTimeOffset.UtcNow - _lastSupervisorRepairUtc > TimeSpan.FromSeconds(30))
+        {
+            _lastSupervisorRepairUtc = DateTimeOffset.UtcNow;
+            AppendLog("warn", "Desktop supervisor offline; attempting automatic recovery.");
+            _ = Task.Run(() => NamedPipeBridge.EnsureCppSupervisorRunning(
+                _config.DesktopPipeName,
+                NamedPipeBridge.ActiveHmacSecret,
+                _config.ControlUrl,
+                _deviceToken,
+                _config.CppAgent));
+        }
+        RefreshCppEngineStatusUi();
 
         RenderSparkline(OverviewCpuSparkCanvas, OverviewCpuSparkLine, OverviewCpuSparkFill, _cpuHistory);
         RenderSparkline(MonCpuSparkCanvas, MonCpuSparkLine, MonCpuSparkFill, _cpuHistory);
@@ -1714,6 +1774,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(tenant)) _config.TenantId = tenant;
         if (!string.IsNullOrWhiteSpace(username)) _config.SignedInUser = username;
         _deviceToken = deviceToken;
+        _config.LastTokenRotationUtc = DateTimeOffset.UtcNow.ToString("O");
         _configService.SaveConfig(_config);
         _configService.SaveToken(deviceToken);
         ApplyRuntimeSettings();
@@ -1768,6 +1829,7 @@ public partial class MainWindow : Window
         _config.ControlUrl = url;
         _config.DeviceId = resolvedId;
         _deviceToken = deviceToken;
+        _config.LastTokenRotationUtc = DateTimeOffset.UtcNow.ToString("O");
         _configService.SaveConfig(_config);
         _configService.SaveToken(deviceToken);
         ApplyRuntimeSettings();
@@ -1791,6 +1853,54 @@ public partial class MainWindow : Window
         ShowToast(ok ? $"Ping: {latencyMs:F1} ms" : "Control Plane unreachable");
     }
 
+    private async void OnRunConnectionDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var health = await DiagnosticsService.CheckConnectionHealthAsync(_client, _config);
+            var report = DiagnosticsService.FormatConnectionHealth(health);
+            OverviewConnectionDetailText.Text = report;
+            System.Windows.Clipboard.SetText(report);
+            AppendLog(health.Healthy ? "ok" : "warn", "Connection diagnostics completed; report copied.");
+            ShowToast(health.Healthy ? "Connection healthy · report copied" : "Issues detected · report copied");
+        }
+        catch (Exception ex)
+        {
+            AppendLog("err", $"Connection diagnostics failed: {ex.Message}");
+            ShowErrorToast(ex.Message);
+        }
+    }
+
+    private async void OnRepairConnectionClick(object sender, RoutedEventArgs e)
+    {
+        var (pingOk, latencyMs, detail) = await _client.PingAsync(_config.ControlUrl);
+        if (!pingOk)
+        {
+            ShowErrorToast($"Control Plane unreachable: {detail}");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_deviceToken))
+        {
+            ShowSignInPage(accountMode: true);
+            return;
+        }
+        if (_client.IsRunning)
+        {
+            await _client.StopAsync();
+        }
+        _client.Start(_config, _deviceToken);
+        SetAgentButtonState(running: true, paused: false);
+        var repaired = await Task.Run(() => NamedPipeBridge.RestartCppSupervisor(
+            _config.DesktopPipeName,
+            NamedPipeBridge.ActiveHmacSecret,
+            _config.ControlUrl,
+            _deviceToken,
+            _config.CppAgent));
+        RefreshCppEngineStatusUi();
+        AppendLog(repaired ? "ok" : "warn", $"Connection repair completed ({latencyMs:F1} ms); supervisor {(repaired ? "online" : "unavailable")}.");
+        ShowToast(repaired ? "Connection repaired" : "Control Plane repaired; native supervisor unavailable");
+    }
+
     private async void OnTestConnectionClick(object sender, RoutedEventArgs e)
     {
         if (!TryNormalizeControlPlaneUrl(SetControlUrlBox.Text, out var url))
@@ -1807,7 +1917,11 @@ public partial class MainWindow : Window
     private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
     {
         SetUpdateStatusText.Text = "Checking signed release manifest...";
-        var (_, _, detail) = await _client.CheckUpdateAsync(_config.ControlUrl, "0.3.0", customManifestUrl: _config.UpdateManifestUrl);
+        var (_, _, detail) = await _client.CheckUpdateAsync(
+            _config.ControlUrl,
+            "0.3.0",
+            customManifestUrl: _config.UpdateManifestUrl,
+            updateChannel: _config.UpdateChannel);
         SetUpdateStatusText.Text = detail;
     }
 
@@ -1861,8 +1975,11 @@ public partial class MainWindow : Window
         if (ok)
         {
             _deviceToken = newTok;
+            _config.LastTokenRotationUtc = DateTimeOffset.UtcNow.ToString("O");
             _configService.SaveToken(newTok);
+            _configService.SaveConfig(_config);
             ApplyRuntimeSettings();
+            await RestartActivePollerWithCurrentTokenAsync();
             LoadSettingsIntoUi();
             AppendLog("ok", "Device token rotated and sealed with DPAPI.");
             ShowToast("DPAPI token rotated");
@@ -1891,6 +2008,7 @@ public partial class MainWindow : Window
             TaskFilterSuccBtn.Style = f == "succeeded" ? active : normal;
             TaskFilterFailBtn.Style = f == "failed" ? active : normal;
             TaskFilterCancBtn.Style = f == "cancelled" ? active : normal;
+            TaskFilterDeniedBtn.Style = f == "denied" ? active : normal;
             RefreshTaskGrid();
         }
     }
@@ -2340,8 +2458,13 @@ public partial class MainWindow : Window
     {
         return Dispatcher.InvokeAsync(() =>
         {
+            if (_sessionApprovedTools.Contains(tool))
+            {
+                return Task.FromResult(true);
+            }
             _pendingApprovalTcs?.TrySetResult(false);
             _pendingApprovalTcs = new TaskCompletionSource<bool>();
+            _pendingApprovalTool = tool;
             ApprovalTitleText.Text = $"Allow '{tool}' ({taskId})?";
             ApprovalArgsBox.Text = PrettyJson(argsJson);
             ApprovalModalOverlay.Visibility = Visibility.Visible;
@@ -2352,6 +2475,17 @@ public partial class MainWindow : Window
 
     private void OnApproveLocalApprovalClick(object sender, RoutedEventArgs e)
     {
+        ApprovalModalOverlay.Visibility = Visibility.Collapsed;
+        _pendingApprovalTcs?.TrySetResult(true);
+    }
+
+    private void OnApproveToolForSessionClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_pendingApprovalTool))
+        {
+            _sessionApprovedTools.Add(_pendingApprovalTool);
+            AppendLog("ok", $"Approved '{_pendingApprovalTool}' for this app session.");
+        }
         ApprovalModalOverlay.Visibility = Visibility.Collapsed;
         _pendingApprovalTcs?.TrySetResult(true);
     }
@@ -2565,13 +2699,58 @@ public partial class MainWindow : Window
         }
         _deviceToken = string.Empty;
         _config.SignedInUser = string.Empty;
+        _config.LastTokenRotationUtc = "";
+        _sessionApprovedTools.Clear();
         _configService.ClearToken();
         _configService.SaveConfig(_config);
-        ApplyRuntimeSettings();
+        NamedPipeBridge.StopManagedCppSupervisor();
         LoadConfigIntoUi();
         AppendLog("warn", "Signed out and cleared DPAPI device token.");
         ShowToast("Signed out");
         ShowSignInPage(accountMode: true);
+    }
+
+    private async Task RotateTokenIfDueAsync()
+    {
+        if (!_config.AutoRotateToken || string.IsNullOrWhiteSpace(_deviceToken))
+        {
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        if (!DateTimeOffset.TryParse(_config.LastTokenRotationUtc, out var rotatedAt))
+        {
+            _config.LastTokenRotationUtc = now.ToString("O");
+            _configService.SaveConfig(_config);
+            return;
+        }
+        if (now - rotatedAt < TimeSpan.FromDays(7))
+        {
+            return;
+        }
+        var (ok, newToken, detail) = await _client.RotateTokenAsync(_config.ControlUrl, _deviceToken);
+        if (!ok)
+        {
+            AppendLog("warn", $"Automatic token rotation deferred: {detail}");
+            return;
+        }
+        _deviceToken = newToken;
+        _config.LastTokenRotationUtc = now.ToString("O");
+        _configService.SaveToken(newToken);
+        _configService.SaveConfig(_config);
+        ApplyRuntimeSettings();
+        await RestartActivePollerWithCurrentTokenAsync();
+        AppendLog("ok", "Device token rotated automatically and sealed with DPAPI.");
+    }
+
+    private async Task RestartActivePollerWithCurrentTokenAsync()
+    {
+        if (!_client.IsRunning)
+        {
+            return;
+        }
+        await _client.StopAsync();
+        _client.Start(_config, _deviceToken);
+        SetAgentButtonState(running: true, paused: false);
     }
 
     private void OnSettingsCategoryClick(object sender, RoutedEventArgs e)
@@ -2616,6 +2795,9 @@ public partial class MainWindow : Window
         _config.ScreenshotDirectory = string.IsNullOrWhiteSpace(SetScreenshotDirBox.Text)
             ? _configService.DefaultScreenshotDir
             : SetScreenshotDirBox.Text.Trim();
+        _config.ScreenshotRetentionDays = int.TryParse(SetScreenshotRetentionDaysBox.Text, out var retentionDays)
+            ? Math.Clamp(retentionDays, 0, 365)
+            : 14;
         _config.MinimizeToTray = SetMinimizeToTrayChk.IsChecked == true;
         _config.NotificationsEnabled = SetNotificationsChk.IsChecked == true;
         _config.ConfirmDestructiveActions = SetConfirmDestructiveChk.IsChecked == true;
@@ -2691,6 +2873,11 @@ public partial class MainWindow : Window
         // Advanced
         _config.UpdateManifestUrl = SetUpdateManifestUrlBox.Text.Trim();
         _config.AutoCheckUpdates = SetAutoCheckUpdatesChk.IsChecked == true;
+        _config.AutoRotateToken = SetAutoRotateTokenChk.IsChecked == true;
+        if (SetUpdateChannelCombo.SelectedItem is ComboBoxItem channelItem && channelItem.Tag is string channel)
+        {
+            _config.UpdateChannel = channel;
+        }
 
         _configService.SaveConfig(_config);
         _configService.SetAutoStart(SetAutoStartChk.IsChecked == true);
@@ -3645,7 +3832,7 @@ public partial class MainWindow : Window
                     effConfig,
                     _agentApiKey,
                     historyPayload,
-                    confirmMutatingToolAsync: async (tool, argsJson) => await RequestLocalApprovalAsync(tool, "agent-chat", argsJson),
+                    confirmMutatingToolAsync: async (tool, argsJson) => await RequestLocalApprovalAsync("agent-chat", tool, argsJson),
                     ct: chatCt,
                     onProgress: OnStepProgress,
                     attachedImageBase64: attachedImg);
@@ -4281,13 +4468,18 @@ public partial class MainWindow : Window
         bool dllUp = CppNativeBridge.IsAvailable();
         var pipeName = string.IsNullOrWhiteSpace(_config.DesktopPipeName) ? NamedPipeBridge.PipeName : _config.DesktopPipeName;
         bool pipeUp = NamedPipeBridge.IsDesktopAgentAvailable(pipeName);
-        SetCppStatusBadge.Text = (dllUp, pipeUp) switch
+        var turnStatus = string.IsNullOrWhiteSpace(_config.CppAgent.TurnUrl)
+            ? "STUN only"
+            : string.IsNullOrWhiteSpace(_config.CppAgent.TurnCredential) ? "TURN URL only" : "TURN ready";
+        var engine = (dllUp, pipeUp) switch
         {
-            (true, true) => $"Engine + pipe active ({pipeName})",
-            (true, false) => "Engine ready · pipe stopped",
-            (false, true) => "Pipe active · native DLL missing",
-            _ => "Engine offline",
+            (true, true) => $"DXGI/H.264 + pipe active",
+            (true, false) => "DXGI/H.264 ready · pipe stopped",
+            (false, true) => "Pipe active · capture DLL missing",
+            _ => "Capture engine offline",
         };
+        var stream = NamedPipeBridge.IsCppWebRtcRunning ? "WebRTC streaming" : "WebRTC idle";
+        SetCppStatusBadge.Text = $"{engine} · {stream} · {turnStatus} · {pipeName}";
         SetCppStatusBadge.Foreground = (System.Windows.Media.Brush)FindResource((dllUp && pipeUp) ? "SuccessText" : (dllUp || pipeUp ? "WarningText" : "ErrorText"));
         RefreshVisionCppMetricsUi();
     }

@@ -102,6 +102,9 @@ public sealed class AgentGuiConfig
     [JsonPropertyName("screenshot_dir")]
     public string ScreenshotDirectory { get; set; } = "";
 
+    [JsonPropertyName("screenshot_retention_days")]
+    public int ScreenshotRetentionDays { get; set; } = 14;
+
     [JsonPropertyName("minimize_to_tray")]
     public bool MinimizeToTray { get; set; } = true;
 
@@ -169,8 +172,17 @@ public sealed class AgentGuiConfig
     [JsonPropertyName("auto_check_updates")]
     public bool AutoCheckUpdates { get; set; } = false;
 
+    [JsonPropertyName("update_channel")]
+    public string UpdateChannel { get; set; } = "stable";
+
     [JsonPropertyName("update_manifest_url")]
     public string UpdateManifestUrl { get; set; } = "";
+
+    [JsonPropertyName("auto_rotate_token")]
+    public bool AutoRotateToken { get; set; } = true;
+
+    [JsonPropertyName("last_token_rotation_utc")]
+    public string LastTokenRotationUtc { get; set; } = "";
 
     [JsonPropertyName("window_width")]
     public double WindowWidth { get; set; } = 1300;
@@ -375,6 +387,18 @@ public sealed class TaskHistoryRecord
 
     [JsonPropertyName("handoff_id")]
     public string HandoffId { get; set; } = "";
+}
+
+public sealed class ConnectionHealthSnapshot
+{
+    public string ControlPlane { get; init; } = "Unknown";
+    public string Polling { get; init; } = "Idle";
+    public string WebSocket { get; init; } = "Idle";
+    public string SupervisorPipe { get; init; } = "Unavailable";
+    public string NativeCapture { get; init; } = "Unavailable";
+    public string Certificate { get; init; } = "Not configured";
+    public string Detail { get; init; } = "";
+    public bool Healthy { get; init; }
 }
 
 public sealed class DeviceIntelligenceResult

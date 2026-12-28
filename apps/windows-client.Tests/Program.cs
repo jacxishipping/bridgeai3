@@ -360,6 +360,7 @@ await RunTest("ControlPlaneClient: Auth login->enroll, policy schema & token rot
     listener.Start();
 
     string? capturedPutBody = null;
+    string? capturedUpdateQuery = null;
     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var serverTask = Task.Run(async () =>
     {
@@ -393,6 +394,17 @@ await RunTest("ControlPlaneClient: Auth login->enroll, policy schema & token rot
             {
                 respJson = "{\"device_id\":\"dev_abc\",\"effective_policy\":{\"allow_writes\":true,\"allow_tier3\":true,\"desktop_enabled\":true,\"allow_shell\":false,\"max_tier_unattended\":3,\"allowed_apps\":[\"notepad.exe\"]}}";
             }
+            else if (path == "/api/updates/manifest")
+            {
+                capturedUpdateQuery = ctx.Request.Url?.Query ?? "";
+                respJson = capturedUpdateQuery.Contains("channel=preview", StringComparison.OrdinalIgnoreCase)
+                    ? "{\"version\":\"0.3.1\",\"signature\":\"ed25519-signature\"}"
+                    : "{\"version\":\"0.3.1\"}";
+            }
+            else if (path == "/health")
+            {
+                respJson = "{\"status\":\"ok\"}";
+            }
             var bytes = System.Text.Encoding.UTF8.GetBytes(respJson);
             ctx.Response.ContentType = "application/json";
             ctx.Response.ContentLength64 = bytes.Length;
@@ -413,6 +425,16 @@ await RunTest("ControlPlaneClient: Auth login->enroll, policy schema & token rot
 
     var (okFetch, fetched, _) = await client.FetchPolicyAsync(baseUrl, newTok);
     Assert(okFetch && fetched is not null && fetched.AllowDesktopControl && !fetched.AllowShell && fetched.AllowedApps.Contains("notepad.exe"), "FetchPolicyAsync must unwrap effective_policy");
+
+    var (signedOk, signedVersion, signedDetail) = await client.CheckUpdateAsync(baseUrl, "0.3.0", updateChannel: "preview");
+    Assert(signedOk && signedVersion == "0.3.1" && capturedUpdateQuery?.Contains("channel=preview") == true && signedDetail.Contains("Signed", StringComparison.OrdinalIgnoreCase), "Signed preview update check failed");
+    var (unsignedOk, unsignedVersion, unsignedDetail) = await client.CheckUpdateAsync(baseUrl, "0.3.0", updateChannel: "stable");
+    Assert(!unsignedOk && unsignedVersion == "0.3.0" && unsignedDetail.Contains("unsigned", StringComparison.OrdinalIgnoreCase), "Unsigned update must be refused");
+
+    var health = await DiagnosticsService.CheckConnectionHealthAsync(client, new AgentGuiConfig { ControlUrl = baseUrl });
+    Assert(health.ControlPlane.StartsWith("Healthy", StringComparison.Ordinal) &&
+           DiagnosticsService.FormatConnectionHealth(health).Contains("Supervisor pipe", StringComparison.Ordinal),
+        "Connection diagnostics did not include component status");
 
     listener.Stop();
     await cts.CancelAsync();

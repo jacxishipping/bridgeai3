@@ -129,6 +129,56 @@ public static partial class DiagnosticsService
         return JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
     }
 
+    public static async Task<ConnectionHealthSnapshot> CheckConnectionHealthAsync(
+        ControlPlaneClient client,
+        AgentGuiConfig cfg,
+        CancellationToken ct = default)
+    {
+        var (pingOk, latencyMs, pingDetail) = await client.PingAsync(cfg.ControlUrl, ct);
+        var pipeAvailable = NamedPipeBridge.IsDesktopAgentAvailable();
+        var nativeAvailable = CppNativeBridge.IsAvailable();
+        var monitors = ScreenCaptureService.GetMonitors();
+        using var clientCertificate = ControlPlaneClient.TryLoadDeviceClientCertificate(cfg);
+
+        var heartbeatAge = client.LastHeartbeatUtc.HasValue
+            ? DateTimeOffset.UtcNow - client.LastHeartbeatUtc.Value
+            : (TimeSpan?)null;
+        var pollAge = client.LastPollUtc.HasValue
+            ? DateTimeOffset.UtcNow - client.LastPollUtc.Value
+            : (TimeSpan?)null;
+        var healthy = pingOk &&
+                      (!client.IsRunning || (heartbeatAge <= TimeSpan.FromMinutes(2) &&
+                                             pollAge <= TimeSpan.FromMinutes(2))) &&
+                      pipeAvailable &&
+                      nativeAvailable;
+
+        return new ConnectionHealthSnapshot
+        {
+            ControlPlane = pingOk ? $"Healthy · {latencyMs:F1} ms" : "Unreachable",
+            Polling = client.IsRunning
+                ? (pollAge <= TimeSpan.FromMinutes(2) ? "Connected" : $"Stale · reconnect attempt {client.ReconnectAttempt}")
+                : "Stopped",
+            WebSocket = client.LastWebSocketConnectedUtc.HasValue ? "Connected" : "Not connected (HTTP polling remains available)",
+            SupervisorPipe = pipeAvailable ? "Online" : "Offline",
+            NativeCapture = nativeAvailable ? $"{monitors.Count} monitor(s) · ready" : "Binary unavailable",
+            Certificate = clientCertificate is null
+                ? "Not configured"
+                : clientCertificate.NotAfter.ToUniversalTime() <= DateTime.UtcNow.AddDays(14)
+                    ? $"Expires soon · {clientCertificate.NotAfter:yyyy-MM-dd}"
+                    : $"Valid through {clientCertificate.NotAfter:yyyy-MM-dd}",
+            Detail = pingDetail,
+            Healthy = healthy,
+        };
+    }
+
+    public static string FormatConnectionHealth(ConnectionHealthSnapshot health) =>
+        $"Control Plane: {health.ControlPlane}\n" +
+        $"Polling: {health.Polling}\n" +
+        $"WebSocket: {health.WebSocket}\n" +
+        $"Supervisor pipe: {health.SupervisorPipe}\n" +
+        $"Native capture: {health.NativeCapture}\n" +
+        $"Client certificate: {health.Certificate}";
+
     public static void ExportDiagnosticsBundle(
         string destZipPath,
         ConfigService cfgService,
