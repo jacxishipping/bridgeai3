@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 
 namespace AIBridgeClient.Services;
@@ -75,7 +76,7 @@ public static class AgentPlanService
         step.StartedUtc ??= DateTimeOffset.UtcNow;
         if (status is "completed" or "failed" or "skipped") step.CompletedUtc = DateTimeOffset.UtcNow;
         plan.CurrentStep = Math.Clamp(stepIndex + 1, 0, plan.Steps.Count);
-        plan.Status = plan.Steps.All(s => s.Status == "completed" or s.Status == "skipped")
+        plan.Status = plan.Steps.All(s => s.Status is "completed" or "skipped")
             ? "completed"
             : status == "failed" ? "blocked" : "active";
         Save(plan, path);

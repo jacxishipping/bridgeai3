@@ -3827,31 +3827,6 @@ public partial class MainWindow : Window
             prompt = $"{prompt}\n\n{attachedFileCtx}";
         }
 
-        private async Task RunDueScheduledAgentTasksAsync()
-        {
-            if (_isChatBusy) return;
-            foreach (var task in AgentScheduleService.Due(DateTimeOffset.UtcNow))
-            {
-                AppendLog("info", $"Starting approved scheduled agent task '{task.Name}'.");
-                var previousMessageCount = _activeThread.Messages.Count;
-                try
-                {
-                    await SendAgentPromptAsync(task.Prompt);
-                    AgentScheduleService.Complete(task.Id, true, "Completed by local agent.");
-                    if (_config.NotificationsEnabled)
-                        _trayIcon?.ShowBalloonTip(2500, "AI Bridge scheduled task", $"{task.Name} completed.", ToolTipIcon.Info);
-                }
-                catch (Exception ex)
-                {
-                    AgentScheduleService.Complete(task.Id, false, ex.Message);
-                    AppendLog("err", $"Scheduled task '{task.Name}' failed: {ex.Message}");
-                    if (_config.NotificationsEnabled)
-                        _trayIcon?.ShowBalloonTip(3500, "AI Bridge scheduled task", $"{task.Name} failed.", ToolTipIcon.Warning);
-                }
-                if (_activeThread.Messages.Count == previousMessageCount) break;
-            }
-        }
-
         AgentChatMessage? liveProgressMsg = null;
         try
         {
@@ -4083,6 +4058,31 @@ public partial class MainWindow : Window
             AgSendBtn.Content = "Send ↑";
             AgSendBtn.Style = (Style)FindResource("PrimaryBtnStyle");
             AgPromptBox.Focus();
+        }
+    }
+
+    private async Task RunDueScheduledAgentTasksAsync()
+    {
+        if (_isChatBusy) return;
+        foreach (var task in AgentScheduleService.Due(DateTimeOffset.UtcNow))
+        {
+            AppendLog("info", $"Starting approved scheduled agent task '{task.Name}'.");
+            var previousMessageCount = _activeThread.Messages.Count;
+            try
+            {
+                await SendAgentPromptAsync(task.Prompt);
+                AgentScheduleService.Complete(task.Id, true, "Completed by local agent.");
+                if (_config.NotificationsEnabled)
+                    _trayIcon?.ShowBalloonTip(2500, "AI Bridge scheduled task", $"{task.Name} completed.", ToolTipIcon.Info);
+            }
+            catch (Exception ex)
+            {
+                AgentScheduleService.Complete(task.Id, false, ex.Message);
+                AppendLog("err", $"Scheduled task '{task.Name}' failed: {ex.Message}");
+                if (_config.NotificationsEnabled)
+                    _trayIcon?.ShowBalloonTip(3500, "AI Bridge scheduled task", $"{task.Name} failed.", ToolTipIcon.Warning);
+            }
+            if (_activeThread.Messages.Count == previousMessageCount) break;
         }
     }
 

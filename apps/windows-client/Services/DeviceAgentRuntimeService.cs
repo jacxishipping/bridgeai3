@@ -886,6 +886,19 @@ public sealed class DeviceAgentRuntimeService : IDisposable
                     after_hash = afterHash,
                 };
                 resultJson = MergeVerification(resultJson, verification);
+                var ocr = await OcrService.RecognizeScreenAsync(dir, monIdx, null, ct);
+                var handoff = AgentHumanHandoffService.Inspect(ocr.FullText);
+                if (handoff.Required)
+                {
+                    AgentPlanService.SetStatus("paused");
+                    resultJson = JsonSerializer.Serialize(new
+                    {
+                        result = resultJson,
+                        human_handoff_required = true,
+                        handoff.Reason,
+                        handoff.SafeInstruction,
+                    });
+                }
             }
             catch
             {
