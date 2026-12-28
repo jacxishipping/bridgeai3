@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AI Bridge (v0.3.0) — Universal AI-to-Computer Control Platform</title>
+<meta name="description" content="AI Bridge (jacxishipping/bridgeai3) connects authorized AI assistants and coding agents to Linux, Windows, and macOS computers through a single, policy-enforced, end-to-end audited control plane.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231B2A4A'/><circle cx='16' cy='16' r='7' fill='%237DD3FC'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Figtree:wght@300..900&display=swap">
+<style>
+:root{
+  --cream:#FBF8F1;
+  --butter:#7DD3FC;
+  --paper:#F4E9CF;
+  --cocoa:#1B2A4A;
+  --ink:#141C2B;
+  --line:rgba(27,42,74,.2);
+  --u:clamp(.86px,min(100vw/1440,100vh/800),1.35px);
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font:500 16px/1.35 Figtree,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2.5px solid var(--cocoa);outline-offset:3px}
+.d{font-family:Archivo,sans-serif;font-weight:900;font-stretch:65%;text-transform:uppercase;line-height:.9;letter-spacing:-.005em}
+.l{font-family:Archivo,sans-serif;font-weight:800;font-stretch:92%}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;background:var(--paper) url('assets/node1-1920.webp') center/cover no-repeat}
+#cv.drag{cursor:grabbing}
+.ui{position:fixed;z-index:5}
+.card{background:rgba(251,248,241,.95);border-radius:calc(16*var(--u))}
+.logo{left:calc(40*var(--u));top:calc(26*var(--u));font-size:calc(34*var(--u));font-stretch:72%;color:var(--cocoa);transition:color .5s}
+.repopill{left:calc(40*var(--u));bottom:calc(28*var(--u));font-size:calc(12*var(--u));font-weight:600;color:var(--cocoa);background:rgba(251,248,241,.88);padding:calc(6*var(--u)) calc(12*var(--u));border-radius:99px;letter-spacing:.02em;text-decoration:none;transition:background .4s,color .4s}
+@media (max-width:1120px){.repopill{display:none}}
+.repopill:hover{background:var(--cocoa);color:var(--cream)}
+.walk .repopill{background:rgba(20,28,43,.72);color:var(--cream)}
+.walk .repopill:hover{background:var(--cream);color:var(--cocoa)}
+.modes{left:50%;top:calc(22*var(--u));transform:translateX(-50%);display:flex;padding:calc(4*var(--u));border-radius:99px;height:calc(44*var(--u))}
+.modes button{padding:0 calc(22*var(--u));border-radius:99px;font-size:calc(14.5*var(--u));color:var(--cocoa);transition:background .3s,color .3s}
+.modes button[aria-pressed=true]{background:var(--cocoa);color:var(--cream)}
+.modes button:not([aria-pressed=true]):hover{background:rgba(27,42,74,.1)}
+.boxbtn{right:calc(40*var(--u));top:calc(22*var(--u));height:calc(44*var(--u));padding:0 calc(8*var(--u)) 0 calc(20*var(--u));border-radius:99px;background:var(--cocoa);color:var(--cream);font-size:calc(14.5*var(--u));display:flex;align-items:center;gap:calc(12*var(--u));transition:background .3s}
+.boxbtn:hover{background:var(--ink)}
+.boxbtn b{min-width:calc(28*var(--u));height:calc(28*var(--u));border-radius:99px;background:var(--butter);color:var(--ink);display:grid;place-items:center;font-variant-numeric:tabular-nums}
+.boxbtn b.hit{animation:hit .45s var(--ease)}@keyframes hit{40%{transform:scale(1.35)}}
+.head{left:calc(40*var(--u));top:calc(96*var(--u));width:calc(365*var(--u));color:var(--cocoa);transition:color .5s;pointer-events:none}
+.head h1{font-size:calc(64*var(--u))}
+.head p{margin-top:calc(12*var(--u));font-size:calc(17*var(--u));line-height:1.34;max-width:calc(310*var(--u));color:var(--ink);transition:color .5s}
+.head.sw h1,.head.sw p{animation:up .6s var(--ease) both}.head.sw p{animation-delay:.07s}
+@keyframes up{from{transform:translateY(.35em);filter:blur(6px);opacity:0}}
+.walk .logo,.walk .head,.walk .head p{color:var(--cream)}
+.walk .head{top:auto;bottom:calc((142 + var(--n,3)*42)*var(--u))}
+.walk .head,.walk .logo{text-shadow:0 2px 22px rgba(10,16,28,.65)}
+.shade{position:fixed;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity .5s;background:radial-gradient(52% 88% at 0 72%,rgba(14,22,38,.78),rgba(14,22,38,.44) 45%,transparent 100%),linear-gradient(180deg,rgba(14,22,38,.52),transparent 24%),linear-gradient(0deg,rgba(14,22,38,.38),transparent 20%)}
+.walk .shade{opacity:1}
+.sw{--x:0}
+.panel{left:calc(40*var(--u));bottom:calc(104*var(--u));width:calc(244*var(--u));padding:calc(8*var(--u)) calc(16*var(--u))}
+.panel button{display:flex;width:100%;align-items:center;justify-content:space-between;height:calc(42*var(--u));font-size:calc(15*var(--u));font-weight:600;text-align:left}
+.panel button+button{border-top:1px solid var(--line)}
+.panel button[hidden]{display:none}
+.panel i{width:calc(40*var(--u));height:calc(23*var(--u));border-radius:99px;background:rgba(27,42,74,.22);position:relative;transition:background .3s;flex:none}
+.panel i:after{content:"";position:absolute;left:calc(3*var(--u));top:calc(3*var(--u));width:calc(17*var(--u));height:calc(17*var(--u));border-radius:50%;background:var(--cream);transition:transform .35s var(--ease)}
+.panel [aria-checked=true] i{background:var(--cocoa)}.panel [aria-checked=true] i:after{transform:translateX(calc(17*var(--u)))}
+.chips{left:50%;bottom:calc(28*var(--u));transform:translateX(-50%);display:flex;gap:calc(6*var(--u));padding:calc(5*var(--u));border-radius:99px;max-width:calc(100vw - 24px);overflow-x:auto;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chips button{white-space:nowrap;height:calc(40*var(--u));padding:0 calc(18*var(--u));border-radius:99px;font-size:calc(14*var(--u));color:var(--cocoa);position:relative;overflow:hidden;transition:background .3s,color .3s;flex:none}
+.chips button:hover{background:rgba(27,42,74,.1)}
+.chips button[aria-current=true]{background:var(--cocoa);color:var(--cream)}
+.hint{left:50%;bottom:calc(92*var(--u));transform:translateX(-50%);color:var(--cream);background:rgba(20,28,43,.78);border-radius:99px;padding:calc(8*var(--u)) calc(18*var(--u)) calc(8*var(--u)) calc(10*var(--u));font-size:calc(14.5*var(--u));display:flex;gap:calc(10*var(--u));align-items:center;white-space:nowrap;transition:opacity .4s;pointer-events:none}
+.hint kbd{font:800 calc(12.5*var(--u))/1 Archivo;letter-spacing:.16em;background:var(--cream);color:var(--cocoa);border-radius:6px;padding:calc(6*var(--u)) calc(6*var(--u)) calc(6*var(--u)) calc(9*var(--u))}
+@media (max-width:820px){.shade{background:linear-gradient(180deg,rgba(14,22,38,.76),rgba(14,22,38,.36) 26%,transparent 40%),linear-gradient(0deg,rgba(14,22,38,.44),transparent 22%)}}
+.hint[hidden]{display:none}
+.map{right:calc(40*var(--u));top:calc(84*var(--u));width:calc(248*var(--u));aspect-ratio:1.5;overflow:hidden;opacity:0;pointer-events:none;transition:opacity .4s;cursor:pointer;background:var(--paper)}
+.walk .map{opacity:1;pointer-events:auto}
+.map img{position:absolute;max-width:none}
+.map svg{position:absolute;inset:0;width:100%;height:100%}
+.pin{position:fixed;left:0;top:0;z-index:4;width:0;height:0;will-change:transform;transition:opacity .3s}
+.pin.off{opacity:0;pointer-events:none;visibility:hidden}
+.pin>button{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center}
+.pin .dot{width:44px;height:44px}
+.pin .dot:before{content:"";width:calc(26*var(--u));height:calc(26*var(--u));border-radius:50%;background:radial-gradient(circle,var(--cocoa) 0 calc(4.5*var(--u)),var(--cream) calc(5.2*var(--u)));box-shadow:0 2px 12px rgba(14,22,38,.45);transition:transform .3s var(--ease)}
+.pin .dot:hover:before,.pin.open .dot:before{transform:scale(1.22)}
+.pin .tag{height:calc(32*var(--u));padding:0 calc(14*var(--u));border-radius:99px;background:var(--cream);color:var(--cocoa);font-size:calc(13.5*var(--u));white-space:nowrap;box-shadow:0 3px 14px rgba(14,22,38,.22);transition:background .25s,color .25s}
+.pin .tag:hover{background:var(--cocoa);color:var(--cream)}
+.pop{position:absolute;left:calc(22*var(--u));bottom:calc(14*var(--u));width:calc(292*var(--u));padding:calc(18*var(--u)) calc(20*var(--u));transform-origin:0 100%;transform:scale(.92);opacity:0;visibility:hidden;transition:transform .35s var(--ease),opacity .2s,visibility .2s;box-shadow:0 10px 34px rgba(14,22,38,.28)}
+.pin.left .pop{left:auto;right:calc(22*var(--u));transform-origin:100% 100%}
+.pin.down .pop{bottom:auto;top:calc(14*var(--u))}
+.pin.open{z-index:8}.pin.open .pop{transform:none;opacity:1;visibility:visible}
+.pop h3{font-size:calc(28*var(--u));color:var(--cocoa);font-stretch:69%}
+.pop p{font-size:calc(14.5*var(--u));line-height:1.36;margin-top:calc(8*var(--u))}
+.pop .row{display:flex;justify-content:space-between;align-items:center;gap:calc(10*var(--u));margin-top:calc(14*var(--u))}
+.pop .row b{font:800 calc(13*var(--u))/1 Archivo;font-stretch:90%;color:var(--cocoa);background:rgba(27,42,74,.1);padding:calc(7*var(--u)) calc(10*var(--u));border-radius:99px;white-space:nowrap}
+.cta{height:calc(40*var(--u));min-height:38px;padding:0 calc(18*var(--u));border-radius:99px;background:var(--cocoa);color:var(--cream);font-size:calc(14*var(--u));transition:background .3s;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.cta:hover{background:var(--ink)}.cta:disabled{background:rgba(27,42,74,.16);color:var(--cocoa);cursor:default}
+.cta.ghost{background:rgba(27,42,74,.1);color:var(--cocoa)}
+.cta.ghost:hover{background:rgba(27,42,74,.18)}
+.box{right:calc(40*var(--u));top:calc(78*var(--u));width:calc(384*var(--u));padding:calc(22*var(--u)) calc(24*var(--u)) calc(24*var(--u));z-index:12;transform:translateY(-10px);opacity:0;visibility:hidden;transition:transform .4s var(--ease),opacity .2s,visibility .2s;box-shadow:0 14px 44px rgba(14,22,38,.28);background:var(--cream);max-height:calc(100vh - 104px);overflow-y:auto}
+.box.open{transform:none;opacity:1;visibility:visible}
+.box h2{font-size:calc(38*var(--u));color:var(--cocoa)}
+.box>p{font-size:calc(14.5*var(--u));margin-top:calc(8*var(--u));line-height:1.4}
+.box ul{list-style:none;padding:0;margin:calc(14*var(--u)) 0 0}
+.box li{display:grid;grid-template-columns:1fr auto calc(84*var(--u));align-items:center;gap:calc(6*var(--u));border-top:1px solid var(--line);height:calc(50*var(--u));font-weight:600;font-size:calc(14*var(--u))}
+.qty{display:flex;align-items:center;gap:calc(4*var(--u))}.qty button{width:calc(32*var(--u));height:calc(32*var(--u));border-radius:50%;font-size:calc(18*var(--u))}.qty button:hover{background:rgba(27,42,74,.12)}
+.box li>span:last-child,.tot span:last-child{text-align:right;font-variant-numeric:tabular-nums;font-size:calc(12*var(--u));color:var(--cocoa)}
+.tot{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:calc(14*var(--u)) 0 calc(16*var(--u));font:800 calc(18*var(--u))/1 Archivo;color:var(--cocoa)}
+.tot span:last-child{font-size:calc(18*var(--u))}
+.box .cta{width:100%;height:calc(46*var(--u))}
+.box .actions{display:grid;grid-template-columns:1fr 1fr;gap:calc(8*var(--u));margin-top:calc(12*var(--u))}
+.box .repo{margin-top:calc(10*var(--u));display:flex;justify-content:space-between;align-items:center;font-size:calc(13*var(--u));color:var(--cocoa);opacity:.85}
+.box .repo a{color:var(--cocoa);font-weight:700;text-decoration:none}
+.box .repo a:hover{text-decoration:underline}
+.box pre{margin-top:calc(12*var(--u));padding:calc(12*var(--u));border-radius:calc(10*var(--u));background:var(--ink);color:#E2E8F0;font:500 calc(11.5*var(--u))/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto;white-space:pre-wrap;word-break:break-word;max-height:calc(240*var(--u));overflow-y:auto}
+.veil{position:fixed;inset:0;z-index:30;background:var(--paper);display:grid;place-items:center;transition:visibility 0s .7s,clip-path .7s cubic-bezier(.7,0,.2,1);clip-path:inset(0)}
+.veil.go{clip-path:inset(0 0 100% 0);visibility:hidden}
+.veil div{font-size:clamp(44px,9vw,130px);color:var(--cocoa);background:linear-gradient(90deg,var(--cocoa) var(--p,0%),rgba(27,42,74,.16) 0);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;font-stretch:63%}
+@media (max-width:820px){
+:root{--u:clamp(.9px,100vw/400,1.3px)}
+.logo{left:16px;top:18px;font-size:24px}
+.repopill{display:none}
+.boxbtn{right:12px;top:10px;height:40px;padding-left:14px;gap:8px}
+.modes{top:60px;left:12px;transform:none;height:42px}.modes button{padding:0 15px}
+.head,.walk .head{left:16px;top:118px;bottom:auto;width:calc(100vw - 170px)}.head h1{font-size:38px}.head p{font-size:14.5px;max-width:230px;margin-top:8px}
+.map{right:12px;top:60px;width:132px;border-radius:12px}
+.chips{left:0;right:0;bottom:calc(12px + env(safe-area-inset-bottom));transform:none;border-radius:0;max-width:none;padding:5px 12px;background:none}
+.chips button{background:rgba(251,248,241,.95);height:44px;padding:0 17px}.chips button[aria-current=true]{background:var(--cocoa)}
+.panel{left:12px;right:12px;width:auto;bottom:calc(74px + env(safe-area-inset-bottom));display:flex;gap:6px;padding:0;background:none;overflow-x:auto;scrollbar-width:none}
+.panel button,.panel button+button{flex:none;width:auto;gap:10px;height:44px;border:0;background:rgba(251,248,241,.95);border-radius:99px;padding:0 12px 0 16px;font-size:14px}
+.panel i{width:36px;height:21px}.panel i:after{width:15px;height:15px;left:3px;top:3px}.panel [aria-checked=true] i:after{transform:translateX(15px)}
+.hint{bottom:calc(130px + env(safe-area-inset-bottom));padding:8px 16px;font-size:13.5px}.hint kbd{display:none}
+.box{left:12px;right:12px;width:auto;top:60px;max-height:calc(100vh - 140px)}
+.pop,.pin.left .pop{left:calc(-146*var(--u));right:auto;bottom:28px;transform-origin:50% 100%}.pin.down .pop{top:28px;bottom:auto}
+.qty button{width:40px;height:40px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition-duration:.01s!important}}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Interactive walkthrough of AI Bridge (jacxishipping/bridgeai3). Drag to look around." tabindex="0"></canvas>
+<div class="shade"></div>
+<a class="ui logo d" style="text-decoration:none" href="#" id="logo">AI Bridge</a>
+<a class="ui repopill" href="https://github.com/jacxishipping/bridgeai3" target="_blank" rel="noopener noreferrer">jacxishipping/bridgeai3 · v0.3.0</a>
+<nav class="ui card modes l" aria-label="View"><button data-m="1">3D view</button><button data-m="walk">Walk</button><button data-m="0">Topology</button></nav>
+<button class="ui boxbtn l" id="boxbtn" aria-expanded="false">Your stack<b id="cnt">0</b></button>
+<header class="ui head" id="head" aria-live="polite"><h1 class="d"></h1><p></p></header>
+<div class="ui card panel" id="panel" role="group" aria-label="Control plane switches"></div>
+<div class="ui card map" id="map" title="Open the topology"></div>
+<div id="pins"></div>
+<div class="ui hint" id="hint" hidden><kbd>WASD</kbd><span></span></div>
+<nav class="ui card chips l" id="chips" aria-label="Stations"></nav>
+<aside class="ui card box" id="box" aria-label="Your stack"></aside>
+<div class="veil" id="veil"><div class="d">AI Bridge</div></div>
+<script>
+const REPO_URL='https://github.com/jacxishipping/bridgeai3';
+
+const C={
+  "nodes":[
+    {
+      "name":"Topology",
+      "title":"Topology",
+      "text":"One FastAPI control plane (:8000), four zones. Pick a station and walk the request path.",
+      "img":"assets/node0.png",
+      "core":[0,0,1,1],
+      "fx":{},
+      "off":[-0.05,0],
+      "offm":[0,0],
+      "pins":[
+        {"to":2,"x":0.50,"y":0.84},
+        {"to":3,"x":0.71,"y":0.68},
+        {"to":4,"x":0.30,"y":0.68},
+        {"to":5,"x":0.36,"y":0.34},
+        {"to":6,"x":0.65,"y":0.34}
+      ]
+    },
+    {
+      "name":"AI Bridge",
+      "title":"AI Bridge v0.3",
+      "text":"Not a remote root shell. 4-tier fail-closed policy, OAuth 2.1, and hash-chained audit.",
+      "img":"assets/node1.png",
+      "core":[0,0,1,1],
+      "fx":{
+        "light":"assets/node1-light.png",
+        "oven":"assets/node1-oven.png",
+        "lamp":"assets/node1-lamp.png",
+        "shelf":"assets/node1-shelf.png",
+        "door":"assets/node1-door.png",
+        "lx":"assets/node1-lx.png"
+      },
+      "door":[0.30,0.55,0.39,0.77],
+      "off":[-0.045,0.0],
+      "offm":[0,0.0],
+      "pins":[
+        {"to":2,"x":0.34,"y":0.70},
+        {"to":3,"x":0.56,"y":0.63},
+        {"to":4,"x":0.36,"y":0.50},
+        {"to":5,"x":0.49,"y":0.31},
+        {"to":6,"x":0.69,"y":0.43}
+      ]
+    },
+    {
+      "name":"OAuth gateway",
+      "title":"OAuth gateway",
+      "text":"OAuth 2.1 PKCE S256, OIDC RBAC, CSRF protection, and device mTLS pinning.",
+      "img":"assets/node2.png",
+      "core":[0.06,0.03,0.88,0.94],
+      "fx":{
+        "light":"assets/node2-light.png",
+        "lamp":"assets/node2-lamp.png",
+        "door":"assets/node2-door.png",
+        "lx":"assets/node2-lx.png"
+      },
+      "door":[-1,-1,2,2],
+      "pins":[
+        {"to":3,"x":0.50,"y":0.62},
+        {"x":0.72,"y":0.56,"t":"OAuth 2.1 + PKCE S256","p":"Device-bound bearer tokens over Streamable HTTP, double-submit CSRF, and opt-in OIDC group-to-role mapping."},
+        {"x":0.25,"y":0.72,"t":"Host tools off by default","p":"AI_BRIDGE_DISABLE_HOST_TOOLS=1 ensures actions route strictly to enrolled devices via POST /api/devices/enroll."}
+      ]
+    },
+    {
+      "name":"Agent hub",
+      "title":"Agent hub",
+      "text":"Stdio MCP, Streamable HTTP, and the React dashboard. Tap a dot to build your stack.",
+      "img":"assets/node3.png",
+      "core":[0.06,0.03,0.88,0.94],
+      "fx":{
+        "light":"assets/node3-light.png",
+        "shelf":"assets/node3-shelf.png",
+        "lx":"assets/node3-lx.png"
+      },
+      "pins":[
+        {"x":0.25,"y":0.58,"t":"Claude / Cursor","p":"Stdio MCP via python -m ai_bridge.server with ready-made templates in integrations/.","tag":"Stdio MCP","key":"mcp"},
+        {"x":0.37,"y":0.58,"t":"Codex CLI","p":"Authorize Codex coding agents with confined workspace writes and 4-tier policy guardrails.","tag":"Stdio MCP","key":"mcp"},
+        {"x":0.50,"y":0.58,"t":"Gemini CLI","p":"Route Gemini CLI tool calls to enrolled hosts with end-to-end X-Correlation-ID tracing.","tag":"Stdio MCP","key":"mcp"},
+        {"x":0.63,"y":0.58,"t":"ChatGPT","p":"Remote MCP connector over Streamable HTTP with OAuth 2.1 PKCE S256 and per-tool consent.","tag":"OAuth 2.1","key":"oauth"},
+        {"x":0.76,"y":0.58,"t":"React Dashboard","p":"LTR/RTL management UI (:5173) with Fleet 360, Incident Inbox, and Live Desktop Studio.","tag":"React/Vite","key":"dashboard"}
+      ]
+    },
+    {
+      "name":"Host fleet",
+      "title":"Host fleet",
+      "text":"Outbound-only HTTPS/WSS agents for Windows, Linux, and macOS — zero inbound ports.",
+      "img":"assets/node4.png",
+      "core":[0.06,0.03,0.88,0.94],
+      "fx":{"light":"assets/node4-light.png"},
+      "pins":[
+        {"x":0.56,"y":0.57,"t":"Windows WPF Client","p":"Native C# .NET 9 WPF agent with Win32 DPAPI vault, Live Desktop, and AIBridgeSetup.exe silent MDM installer.","tag":".NET 9 WPF","key":"windows"},
+        {"x":0.19,"y":0.68,"t":"Staged update rings","p":"Canary → early → general rollouts with verify-only canary mode, health-gate auto-pause, and fleet rollback."},
+        {"to":5,"x":0.86,"y":0.52}
+      ]
+    },
+    {
+      "name":"Policy engine",
+      "title":"Policy engine",
+      "text":"Four-tier fail-closed risk gating with pre-publish diff, blast radius, and dry-run simulation.",
+      "img":"assets/node5.png",
+      "core":[0.06,0.03,0.88,0.94],
+      "fx":{
+        "light":"assets/node5-light.png",
+        "oven":"assets/node5-oven.png"
+      },
+      "pins":[
+        {"x":0.50,"y":0.72,"t":"Tiers 1–4 gating","p":"Tier 1 read-only, Tier 2 confined writes, Tier 3 sensitive (opt-in/approval), Tier 4 high-risk (human approval)."},
+        {"x":0.18,"y":0.48,"t":"Signed policy bundles","p":"HMAC-SHA256 policy-as-code export/import (ai-bridge-policy-bundle/v1) checked by CI policy fixtures."},
+        {"x":0.82,"y":0.50,"t":"SQLite / Postgres + Redis","p":"Multi-worker FastAPI control plane with migrations 001–018, Redis pub/sub fan-out, and DLQ replay."},
+        {"to":6,"x":0.50,"y":0.44}
+      ]
+    },
+    {
+      "name":"Audit vault",
+      "title":"Audit vault",
+      "text":"Recursive secret redaction and hash-chained audit logs verified via GET /api/audit/verify.",
+      "img":"assets/node6.png",
+      "core":[0.06,0.03,0.88,0.94],
+      "fx":{
+        "light":"assets/node6-light.png",
+        "oven":"assets/node6-oven.png",
+        "shelf":"assets/node6-shelf.png",
+        "lx":"assets/node6-lx.png"
+      },
+      "pins":[
+        {"x":0.50,"y":0.52,"t":"Hash-chained audit","p":"Secrets, API keys, and SSH keys are scrubbed before persistence; inspect traces via GET /api/traces/{trace_id}."},
+        {"x":0.11,"y":0.55,"t":"Linux systemd Agent","p":"Outbound Linux agent with systemd unit, offline spool, and 1-command magic-install.sh for bare servers.","tag":"Linux","key":"linux"},
+        {"x":0.89,"y":0.55,"t":"macOS launchd Agent","p":"Outbound macOS polling agent (Preview, launchd E2E verified in CI) under full policy enforcement.","tag":"macOS","key":"macos"}
+      ]
+    }
+  ],
+  "clips":[
+    "assets/clip0.mp4",
+    "assets/clip1.mp4",
+    "assets/clip2.mp4",
+    "assets/clip3.mp4",
+    "assets/clip4.mp4",
+    "assets/clip5.mp4"
+  ],
+  "warp":[
+    [0.0,1.0],
+    [0.0,1.0],
+    [0.0,1.0],
+    [0.0,1.0],
+    [0.0,1.0],
+    [0.0,1.0]
+  ],
+  "fx":[
+    {"id":"light","name":"Control lights"},
+    {"id":"oven","name":"Policy engine"},
+    {"id":"lamp","name":"External ingress"},
+    {"id":"shelf","name":"Live sessions"},
+    {"id":"door","name":"Gateway open"}
+  ],
+  "map":[0.16,0.14,0.68,0.74],
+  "path":[
+    [1.3,0.50,0.88,0],
+    [2,0.50,0.81,0],
+    [2.5,0.52,0.72,25],
+    [3,0.68,0.68,90],
+    [3.5,0.50,0.66,-90],
+    [4,0.31,0.68,-90],
+    [4.5,0.42,0.52,-25],
+    [5,0.36,0.35,65],
+    [5.5,0.52,0.35,90],
+    [6,0.65,0.35,0]
+  ]
+};
+
+const $=s=>document.querySelector(s),clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v,mix=(a,b,t)=>a+(b-a)*t,smooth=t=>t*t*(3-2*t);
+const reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const small=Math.min(screen.width,screen.height)<700;
+const IW=small?1920:3072;
+const img=(u,w)=>u.replace(/\.png$/,'-'+(w<=900?900:w<=1920?1920:3072)+'.webp');
+
+/* ---------- GL ---------- */
+const cv=$('#cv'),gl=cv.getContext('webgl',{alpha:false,antialias:false,powerPreference:'high-performance'});
+const VS='attribute vec2 p;varying vec2 v;void main(){v=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+const FS=`precision highp float;varying vec2 v;
+uniform vec4 cam;uniform vec4 core;uniform float S,dim,ab;uniform float w[5];
+uniform sampler2D base,fa,fb,v0,v1,v2,v3,v4,lx;
+uniform vec4 dbox;
+vec3 r(sampler2D t,vec2 u,vec3 b,float k){return mix(vec3(1.),(texture2D(t,u).rgb+.012)/(b+.012),k);}
+void main(){vec2 c=(v-.5)*cam.xy+cam.zw;vec3 o=vec3(0.);
+ if(S>0.){vec2 u=c*core.zw+core.xy;vec3 b=texture2D(base,u).rgb,q=b;float k=0.;
+  vec2 e=smoothstep(dbox.xy-.006,dbox.xy+.006,u)*(1.-smoothstep(dbox.zw-.006,dbox.zw+.006,u));float D=e.x*e.y;
+  if(w[3]>0.){k=w[3]*(1.-D);q=mix(q,texture2D(v3,u).rgb,k);}
+  if(w[4]>0.){k=max(k,w[4]*D);q=mix(q,texture2D(v4,u).rgb,w[4]*D);}
+  if(w[0]>0.){vec3 l=texture2D(v0,u).rgb;if(k>0.)l=mix(l,texture2D(lx,u).rgb,k);q=mix(q,l,w[0]);}
+  vec3 m=vec3(1.);if(w[1]>0.)m*=r(v1,u,b,w[1]);if(w[2]>0.)m*=r(v2,u,b,w[2]);
+  o=clamp((q+.012)*m-.012,0.,1.);}
+ if(S<1.){vec3 f=mix(texture2D(fa,c).rgb,texture2D(fb,c).rgb,ab);f*=mix(vec3(1.),vec3(.42,.5,.66),dim);o=mix(f,o,S);}
+ vec2 g=max(-c,c-1.);float z=S<.5||core.z>.9?max(g.x,g.y):0.;o=mix(o,vec3(.955,.91,.82),smoothstep(0.,.14,z));
+ gl_FragColor=vec4(o,1.);}`;
+const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(x);return x};
+const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,VS));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.bindAttribLocation(pr,0,'p');gl.vertexAttribPointer(gl.getAttribLocation(pr,'p'),2,gl.FLOAT,false,0,0);
+const U=n=>gl.getUniformLocation(pr,n),uCam=U('cam'),uCore=U('core'),uS=U('S'),uDim=U('dim'),uAb=U('ab'),uBox=U('dbox'),uW=U('w[0]');
+['base','fa','fb','v0','v1','v2','v3','v4','lx'].forEach((n,i)=>gl.uniform1i(U(n),i));
+const newTex=()=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);for(const[k,v]of[[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,v);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,1,1,0,gl.RGB,gl.UNSIGNED_BYTE,new Uint8Array([244,233,207]));return t};
+const blank=newTex();
+const put=(t,src)=>{gl.activeTexture(gl.TEXTURE9);gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,src)};
+const bind=(u,t)=>{gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,t||blank)};
+
+/* ---------- stills: fetched early, uploaded when idle so walking never stutters ---------- */
+const stills={};let dirty=true;const upq=[];
+function still(n,v){const k=n+'/'+v;if(stills[k])return stills[k];const N=C.nodes[n],s=stills[k]={tex:null,ready:null};
+  const u=v==='base'?N.img:N.fx[v];
+  s.ready=fetch(img(u,IW)).then(r=>{if(!r.ok)throw r.status;return r.blob()}).then(b=>createImageBitmap(b)).then(b=>new Promise(ok=>upq.push({s,b,ok,n}))).catch(()=>{});
+  return s}
+function pump(busy){if(!upq.length||(busy&&upq[0].n!==near()))return;const j=upq.shift();j.s.tex=newTex();put(j.s.tex,j.b);j.b.close&&j.b.close();j.ok();dirty=true}
+
+/* ---------- film: every clip decoded once in a worker, kept as small JPEG frames ---------- */
+const FW=small?1120:1600,FH=small?630:900;
+const WORK=`onmessage=async e=>{const{url,W,H}=e.data;try{importScripts('https://unpkg.com/mp4box@0.5.2/dist/mp4box.all.min.js');
+const buf=await(await fetch(url)).arrayBuffer();buf.fileStart=0;const f=MP4Box.createFile();let tr,desc;const sm=[];
+f.onReady=i=>{tr=i.videoTracks[0];const en=f.getTrackById(tr.id).mdia.minf.stbl.stsd.entries[0],bx=en.avcC||en.hvcC||en.av1C||en.vpcC;const s=new DataStream(undefined,0,DataStream.BIG_ENDIAN);bx.write(s);desc=new Uint8Array(s.buffer,8);f.setExtractionOptions(tr.id,null,{nbSamples:1e5});f.start()};
+f.onSamples=(a,b,s)=>sm.push(...s);f.appendBuffer(buf);f.flush();
+const N=sm.length,cts=sm.map(s=>s.cts).sort((a,b)=>a-b),ix=new Map(cts.map((c,i)=>[Math.round(c*1e6/sm[0].timescale),i]));postMessage({n:N});
+const cv=new OffscreenCanvas(W,H),x=cv.getContext('2d',{alpha:false});x.imageSmoothingQuality='high';let chain=Promise.resolve(),pend=0;
+const d=new VideoDecoder({output:fr=>{pend++;const i=ix.get(fr.timestamp);chain=chain.then(async()=>{x.drawImage(fr,0,0,W,H);fr.close();const blob=await cv.convertToBlob({type:'image/jpeg',quality:.87});postMessage({i,blob});pend--})},error:er=>postMessage({err:''+er})});
+d.configure({codec:tr.codec,codedWidth:tr.video.width,codedHeight:tr.video.height,description:desc});
+for(const s of sm){while(pend>6||d.decodeQueueSize>8)await new Promise(r=>setTimeout(r,4));d.decode(new EncodedVideoChunk({type:s.is_sync?'key':'delta',timestamp:Math.round(s.cts*1e6/s.timescale),duration:Math.round(s.duration*1e6/s.timescale),data:s.data}))}
+await d.flush();await chain;postMessage({done:1})}catch(er){postMessage({err:''+er})}}`;
+const segs=C.clips.map(u=>({u,n:0,got:0,fr:[],st:0}));
+const canFilm=!reduce&&'VideoDecoder'in window&&'OffscreenCanvas'in window;
+const wurl=canFilm&&URL.createObjectURL(new Blob([WORK],{type:'text/javascript'}));
+let running=0;const order=[1,2,3,4,5,0];
+function next(){if(!canFilm||running>=2)return;const i=order.find(i=>segs[i].st===0);if(i===undefined)return;const s=segs[i];s.st=1;running++;
+  const w=new Worker(wurl);w.onmessage=e=>{const m=e.data;if(m.n)s.n=m.n;if(m.blob){s.fr[m.i]=m.blob;s.got++;dirty=true}if(m.done||m.err){if(m.err)console.warn('clip',i,m.err);s.st=m.done?2:3;w.terminate();running--;next()}};
+  w.postMessage({url:new URL(s.u,location.href).href,W:FW,H:FH});next()}
+const prio=i=>{const k=order.indexOf(i);if(k>0){order.splice(k,1);order.unshift(i)}};
+const bmp=new Map(),ring=Array.from({length:6},()=>({k:'',t:newTex(),u:0}));let tick=0;
+function want(s,i){const S=segs[s];if(!S||!S.fr[i])return;const k=s+':'+i;if(bmp.has(k)){const b=bmp.get(k);bmp.delete(k);bmp.set(k,b);return b.b}
+  const o={b:null};bmp.set(k,o);createImageBitmap(S.fr[i]).then(b=>{if(bmp.get(k)===o){o.b=b;dirty=true}else b.close()}).catch(()=>bmp.delete(k));
+  while(bmp.size>40){const[f,v]=bmp.entries().next().value;bmp.delete(f);v.b&&v.b.close()}}
+function ftex(s,i){const k=s+':'+i;let r=ring.find(r=>r.k===k);if(!r){const b=want(s,i);if(!b)return;r=ring.reduce((a,b)=>b.u<a.u?b:a);put(r.t,b);r.k=k}r.u=++tick;return r.t}
+
+/* ---------- state ---------- */
+const LAST=C.nodes.length-1;
+let pos=1,vel=0,tw=null,sharp=1,nodeNow=1,headNow=-1,mode='',dim=0,settled=true,waiting=false;
+const look={x:0,y:0,tx:0,ty:0},mouse={x:0,y:0},keys={};
+const on={},wt={};C.fx.forEach(f=>{on[f.id]=true;wt[f.id]=0});
+const near=()=>Math.round(pos);
+let W,H,DPR;
+function size(){DPR=Math.min(devicePixelRatio||1,small?2:1.5);W=innerWidth;H=innerHeight;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);gl.viewport(0,0,cv.width,cv.height);dirty=true}
+addEventListener('resize',size);size();
+function frameW(n){const cover=Math.max(W,H*16/9);if(n===0&&W>820)return cover*.9;return n<=1?Math.min(cover,Math.max(W/(W<821?.66:.8),H*16/9*.1)):cover}
+const offs=i=>i>1?[0,0]:W<821?C.nodes[i].offm:C.nodes[i].off;
+function view(){const i=Math.min(Math.floor(pos),LAST-1),f=pos-i,e=smooth(f);let fw=mix(frameW(i),frameW(i+1),e);
+  const st=sharp>.5&&Math.abs(pos-nodeNow)<.01,model=nodeNow<=1&&st,co=st?C.nodes[nodeNow].core:[0,0,1,1],A=offs(i),B=offs(i+1),ox=mix(A[0],B[0],e),oy=mix(A[1],B[1],e);
+  if(!st&&pos>1.5)fw*=1+.1*Math.min(1,Math.hypot(look.x,look.y)*4);
+  const sx=W/fw,sy=H/(fw*9/16);
+  if(model)return{sx,sy,cx:.5+ox+look.x*.06,cy:.5+oy+look.y*.04,fw};
+  const mx=Math.max(0,co[0]/co[2]+.5-sx/2),my=Math.max(0,co[1]/co[3]+.5-sy/2);
+  return{sx,sy,cx:.5+ox+clamp(look.x,-mx,mx),cy:.5+oy+clamp(look.y,-my,my),fw,mx,my}}
+const toScreen=(v,x,y)=>[((x-v.cx)/v.sx+.5)*W,((y-v.cy)/v.sy+.5)*H];
+
+/* ---------- moving ---------- */
+function ready(a,b){const lo=Math.floor(Math.min(a,b)+1e-6),hi=Math.ceil(Math.max(a,b)-1e-6);for(let s=lo;s<hi;s++){const S=segs[s];if(S.st<2)return s}return -1}
+function go(n){n=clamp(n,0,LAST);if(tw&&tw.to===n)return;if(!tw&&Math.abs(pos-n)<.004)return;closePins();
+  const d=Math.abs(n-pos);tw={from:pos,to:n,t:0,d:d<=1?Math.max(.85,2.6*Math.sqrt(d)):Math.min(5.2,1.6*d+.8),prep:0};vel=0;
+  const lo=Math.floor(Math.min(pos,n)+1e-6),hi=Math.ceil(Math.max(pos,n)-1e-6);for(let s=hi-1;s>=lo;s--)prio(s);next();still(n,'base');
+  if(Math.min(pos,n)<2.5&&Math.max(pos,n)>2.5)set('door',true)}
+function step(dt){
+  let moving=false;const walkKey=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0);
+  const turn=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+  if(turn)look.tx+=turn*dt*.42;
+  if(walkKey&&pos>=1){if(tw)tw=null;vel+=(walkKey*.34-vel)*Math.min(1,dt*6)}else if(!wheelT)vel*=Math.exp(-dt*5);
+  if(wheelT>0){wheelT=Math.max(0,wheelT-dt)}
+  waiting=false;
+  if(tw){moving=true;const off=Math.max(Math.abs(look.x),Math.abs(look.y),...C.fx.map(f=>wt[f.id]));look.tx=look.ty=0;
+    const miss=canFilm?ready(pos,tw.to):-1;
+    if(miss>=0&&(tw.wait=(tw.wait||0)+dt)<25){waiting=miss;}
+    else if(!canFilm||miss>=0){pos=tw.to;tw=null}
+    else if(off>.02&&tw.t===0&&tw.prep<.45){tw.prep+=dt}
+    else{tw.t=Math.min(1,tw.t+dt/tw.d);const t=tw.t,e=t<.5?mix(2*t*t,smooth(t),.55):mix(1-2*(1-t)*(1-t),smooth(t),.55);pos=mix(tw.from,tw.to,e);if(tw.t>=1){pos=tw.to;tw=null}}
+  }else if(Math.abs(vel)>.004){moving=true;const was=pos,np=clamp(pos+vel*dt,1,LAST);const miss=canFilm?ready(Math.floor(Math.min(pos,np)+1e-6),Math.ceil(Math.max(pos,np)-1e-6)):-1;
+    if(!canFilm){go(near()+Math.sign(vel));vel=0}
+    else if(miss>=0&&segs[miss].st<2){waiting=miss;prio(miss);next()}
+    else{pos=np;look.tx*=Math.exp(-dt*3);look.ty*=Math.exp(-dt*3);if((was-2.5)*(pos-2.5)<=0)set('door',true);
+      const r=Math.round(pos);if(!walkKey&&Math.abs(pos-r)<.16&&Math.abs(pos-r)>.002&&Math.abs(vel)<.12)go(r);if(pos===was)vel=0}
+  }else{vel=0;const r=Math.round(pos);if(pos!==r){if(Math.abs(pos-r)<.16)go(r);else moving=false}}
+  const r=Math.round(pos),at=Math.abs(pos-r)<.0015;if(at||sharp<.02)nodeNow=r;
+  const can=at&&!vel&&stills[r+'/base']&&stills[r+'/base'].tex;
+  if(!at)sharp=0;else if(can)sharp=Math.min(1,sharp+dt*5);
+  if(sharp===0&&!canFilm)sharp=1;
+  settled=at&&!tw&&Math.abs(vel)<.01;
+  for(const f of C.fx){const g=settled&&!on[f.id]?1:0,o=wt[f.id];wt[f.id]=Math.abs(g-o)<.004?g:o+(g-o)*Math.min(1,dt*(g?7:9));if(wt[f.id]!==o)dirty=true}
+  const gd=(pos>1.4&&!on.light&&!settled)||(pos>1.4&&!on.light&&sharp<1)?1:0,od=dim;dim=Math.abs(gd-dim)<.004?gd:dim+(gd-dim)*Math.min(1,dt*8);if(od!==dim)dirty=true;
+  const px=settled?mouse.x*.012:0,py=settled?mouse.y*.008:0,v=view();
+  if(v.mx!==undefined){look.tx=clamp(look.tx,-v.mx,v.mx);look.ty=clamp(look.ty,-v.my,v.my)}else{look.tx=clamp(look.tx,-1,1);look.ty=clamp(look.ty,-1,1)}
+  const k=Math.min(1,dt*(tw?9:7)),ox=look.x,oy=look.y;look.x+=(look.tx+px-look.x)*k;look.y+=(look.ty+py-look.y)*k;
+  if(Math.abs(look.x-ox)+Math.abs(look.y-oy)>1e-5)dirty=true;
+  if(moving)dirty=true;return moving}
+let wheelT=0;
+
+/* ---------- draw ---------- */
+const warp=(i,f)=>{const w=C.warp[i],x=f*(w.length-1),a=Math.min(Math.floor(x),w.length-2);return mix(w[a],w[a+1],x-a)};
+let dirDraw=1,lastPos=1;
+function draw(){const v=view();gl.uniform4f(uCam,v.sx,v.sy,v.cx,v.cy);
+  let S=sharp;const i=Math.min(Math.floor(pos),LAST-1),f=pos-i,sg=segs[i];if(pos!==lastPos)dirDraw=Math.sign(pos-lastPos);lastPos=pos;
+  if(S<1){let drew=false;if(sg.n){const x=clamp(warp(i,f)*(sg.n-1),0,sg.n-1),a=Math.floor(x),b=Math.min(a+1,sg.n-1);
+      for(let k=1;k<8;k++)want(i,(dirDraw>0?b:a)+k*dirDraw);
+      let ta=ftex(i,a),tb=ftex(i,b);if(!ta||!tb){ta=ta||tb;if(!ta)for(let k=1;k<10&&!ta;k++)ta=ftex(i,a-k*dirDraw)||0;tb=ta}
+      if(ta){bind(1,ta);bind(2,tb);gl.uniform1f(uAb,x-a);drew=true}else if(draw.last){drew=true}}
+    if(drew)draw.last=1;else if(stills[nodeNow+'/base']?.tex)S=1}
+  const N=C.nodes[nodeNow];gl.uniform4fv(uCore,N.core);gl.uniform4fv(uBox,N.door||[0,0,0,0]);gl.uniform1f(uS,S);gl.uniform1f(uDim,dim);
+  const ws=[0,0,0,0,0];bind(0,stills[nodeNow+'/base']?.tex);
+  C.fx.forEach((x,j)=>{const t=N.fx[x.id]&&stills[nodeNow+'/'+x.id]?.tex;bind(3+j,t);ws[j]=t?wt[x.id]:0});
+  bind(8,N.fx.lx&&(stills[nodeNow+'/lx']?.tex||stills[nodeNow+'/light']?.tex));gl.uniform1fv(uW,ws);gl.drawArrays(gl.TRIANGLES,0,3);placePins(v);placeMap()}
+
+/* ---------- interface ---------- */
+const chips=$('#chips'),panel=$('#panel'),head=$('#head'),pinsEl=$('#pins'),hint=$('#hint');
+C.nodes.forEach((n,i)=>{if(i<2)return;const b=document.createElement('button');b.textContent=n.name;b.onclick=()=>go(i);n.chip=b;chips.append(b)});
+C.fx.forEach(f=>{const b=document.createElement('button');b.setAttribute('role','switch');b.setAttribute('aria-checked','true');b.innerHTML=`<span>${f.name}</span><i></i>`;b.onclick=()=>set(f.id,!on[f.id]);f.el=b;panel.append(b)});
+function set(id,v){if(on[id]===v)return;on[id]=v;C.fx.find(f=>f.id===id).el.setAttribute('aria-checked',v);if(id==='shelf')stock();dirty=true}
+document.querySelectorAll('.modes button').forEach(b=>b.onclick=()=>{const m=b.dataset.m;if(m==='walk'){if(pos<1.5||(tw&&tw.to<2))go(lastRoom)}else go(+m)});
+let lastRoom=2;$('#logo').onclick=e=>{e.preventDefault();go(1)};
+const stack={};
+C.nodes.forEach((n,i)=>n.pins.forEach(p=>{const e=document.createElement('div');e.className='pin off';p.el=e;
+  if(p.to!==undefined){e.innerHTML=`<button class="tag l">${C.nodes[p.to].name}</button>`;e.firstChild.onclick=()=>go(p.to)}
+  else{e.innerHTML=`<button class="dot" aria-label="${p.t}"></button><div class="card pop"><h3 class="d">${p.t}</h3><p>${p.p}</p>${p.tag?`<div class="row"><b>${p.tag}</b><button class="cta l">Add to stack</button></div>`:''}</div>`;
+    e.firstChild.onclick=()=>{const o=e.classList.contains('open');closePins();if(!o){e.classList.add('open');if(W<821)look.tx=p.x-.5}};
+    const c=e.querySelector('.cta');if(c){p.cta=c;c.onclick=()=>{stack[p.t]=stack[p.t]||{tag:p.tag,key:p.key,q:0};stack[p.t].q++;stackUI();const k=$('#cnt');k.classList.remove('hit');void k.offsetWidth;k.classList.add('hit');c.textContent='Added';setTimeout(()=>c.textContent=on.shelf?'Add to stack':'Sessions paused',900)}}}
+  pinsEl.append(e)}));
+function stock(){C.nodes.forEach(n=>n.pins.forEach(p=>{if(p.cta){p.cta.disabled=!on.shelf;p.cta.textContent=on.shelf?'Add to stack':'Sessions paused'}}))}
+function closePins(){document.querySelectorAll('.pin.open').forEach(p=>p.classList.remove('open'))}
+let shown=-1;
+function placePins(v){const n=settled&&sharp>.9?nodeNow:-1;if(n!==shown){shown=n;C.nodes.forEach((N,i)=>N.pins.forEach(p=>p.el.classList.toggle('off',i!==n)))}
+  if(n<0)return;for(const p of C.nodes[n].pins){const[x,y]=toScreen(v,p.x,p.y);p.el.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;if(p.to===undefined){p.el.classList.toggle('left',x>W*(W<821?.5:.62));p.el.classList.toggle('down',y<H*.36)}}}
+/* minimap */
+const map=$('#map');{const[x,y,w,h]=C.map;map.innerHTML=`<img alt="" src="${img(C.nodes[0].img,900)}" style="width:${100/w}%;left:${-x/w*100}%;top:${-y/h*100}%"><svg viewBox="0 0 300 200"><g id="me"><path d="M0 0 L-26 -46 A53 53 0 0 1 26 -46Z" fill="#FBF8F1" opacity=".82"/><circle r="8.5" fill="#1B2A4A" stroke="#FBF8F1" stroke-width="3.5"/></g></svg>`;map.onclick=()=>go(0)}
+const me=$('#me');
+function along(p){const P=C.path;let i=0;while(i<P.length-2&&P[i+1][0]<p)i++;const a=P[i],b=P[i+1],t=clamp((p-a[0])/(b[0]-a[0]));return[mix(a[1],b[1],t),mix(a[2],b[2],t),mix(a[3],b[3],smooth(t))]}
+function placeMap(){if(pos<1.3)return;const[x,y,r]=along(pos),m=C.map;me.setAttribute('transform',`translate(${((x-m[0])/m[2]*300).toFixed(1)} ${((y-m[1])/m[3]*200).toFixed(1)}) rotate(${(r+look.x*110).toFixed(1)})`)}
+let hinted=0;
+function ui(){const r=tw?tw.to:near(),n=C.nodes[r],walk=pos>1.3;
+  if(mode!==(walk?'w':'m')){mode=walk?'w':'m';document.body.classList.toggle('walk',walk)}
+  if(r!==headNow){headNow=r;head.classList.remove('sw');void head.offsetWidth;head.firstChild.textContent=n.title;head.lastChild.textContent=n.text;head.classList.add('sw');
+    if(r>1)lastRoom=r;C.nodes.forEach((N,i)=>N.chip&&N.chip.setAttribute('aria-current',i===r));
+    if(W<821&&n.chip)chips.scrollTo({left:n.chip.offsetLeft-W/2+n.chip.offsetWidth/2,behavior:'smooth'});
+    document.querySelectorAll('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m==='walk'?r>1:+b.dataset.m===r));
+    C.fx.forEach(f=>f.el.hidden=!n.fx[f.id]);head.style.setProperty('--n',C.fx.filter(f=>n.fx[f.id]).length);panel.style.display=Object.keys(n.fx).length?'':'none'}
+  let h='';if(waiting!==false){const s=segs[waiting];h='Opening the route '+Math.round(100*(s.n?s.got/s.n:0))+'%'}else if(walk&&hinted<3)h=W<821?'Drag to look around':'to walk. Drag to look around.';
+  if(ui.h!==h){ui.h=h;hint.hidden=!h;if(h)hint.lastChild.textContent=h;hint.firstChild.style.display=waiting!==false||W<821?'none':''}}
+
+/* stack builder -> generates real jacxishipping/bridgeai3 quick-start commands */
+const box=$('#box'),bb=$('#boxbtn');
+function buildCommands(K){
+  const keys=new Set(K.map(k=>stack[k].key));
+  const lines=[
+    '# 1. Clone & start AI Bridge Control Plane (:8000)',
+    'git clone https://github.com/jacxishipping/bridgeai3.git',
+    'cd bridgeai3 && pip install -e ".[dev]"',
+    'export AI_BRIDGE_ADMIN_TOKEN="$(python -c \'import secrets; print(secrets.token_urlsafe(32))\')"',
+    'python -m ai_bridge.control'
+  ];
+  if(keys.has('dashboard')){
+    lines.push('','# React Web Dashboard (:5173)','npm --prefix apps/dashboard ci && npm --prefix apps/dashboard run dev');
+  }
+  if(keys.has('mcp')){
+    lines.push('','# Local Stdio MCP Server (Claude / Cursor / Codex / Gemini CLI)','export AI_BRIDGE_WORKSPACE="$HOME/ai-bridge-workspace"','python -m ai_bridge.server');
+  }
+  if(keys.has('oauth')){
+    lines.push('','# ChatGPT / Remote MCP (OAuth 2.1 Streamable HTTP)','# See integrations/ and deployment/ for OAuth gateway config');
+  }
+  if(keys.has('windows')){
+    lines.push('','# Windows .NET 9 WPF Client & Silent Installer','pwsh scripts/build_windows_installer.ps1','.\\dist\\windows\\AIBridgeSetup.exe --silent --control-url "http://127.0.0.1:8000" --token "<DEVICE_TOKEN>"');
+  }
+  if(keys.has('linux')){
+    lines.push('','# Linux Agent (1-command bare server or direct python)','curl -sSL https://raw.githubusercontent.com/jacxishipping/bridgeai3/main/magic-install.sh | sudo bash','# or: python agents/linux/agent_main.py --control-url http://127.0.0.1:8000 --device-token <TOKEN>');
+  }
+  if(keys.has('macos')){
+    lines.push('','# macOS Agent (Preview — launchd)','python agents/macos/agent_main.py --control-url http://127.0.0.1:8000 --device-token <TOKEN>');
+  }
+  return lines.join('\n');
+}
+function stackUI(showCmds){
+  const K=Object.keys(stack).filter(k=>stack[k].q>0),q=K.reduce((a,k)=>a+stack[k].q,0);$('#cnt').textContent=q;
+  if(showCmds&&K.length){
+    const cmd=buildCommands(K);
+    box.innerHTML=`<h2 class="d">Quick start.</h2><p>Tailored setup commands for <strong>jacxishipping/bridgeai3</strong> (${q} selected). Run locally — nothing is executed from this page.</p><pre id="cmdout"></pre><div class="actions"><button class="cta l" id="cpy">Copy commands</button><button class="cta ghost l" id="back">Back to stack</button></div><div class="repo"><span>MIT License · v0.3.0</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">Open GitHub repo →</a></div>`;
+    $('#cmdout').textContent=cmd;
+    $('#cpy').onclick=async()=>{try{await navigator.clipboard.writeText(cmd);$('#cpy').textContent='Copied!';setTimeout(()=>{if($('#cpy'))$('#cpy').textContent='Copy commands'},1200)}catch{}};
+    $('#back').onclick=()=>stackUI(false);
+    return;
+  }
+  box.innerHTML=K.length
+    ?`<h2 class="d">Your stack</h2><ul>${K.map(k=>`<li><span>${k}</span><span class="qty"><button data-k="${k}" data-d="-1" aria-label="One less ${k}">−</button>${stack[k].q}<button data-k="${k}" data-d="1" aria-label="One more ${k}">+</button></span><span>${stack[k].tag}</span></li>`).join('')}</ul><div class="tot"><span>Components</span><span>${q}</span></div><button class="cta l" id="res">Generate install commands</button><div class="repo"><span>jacxishipping/bridgeai3</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub →</a></div>`
+    :`<h2 class="d">Build your stack.</h2><p>Walk to the Agent hub, Host fleet, or Audit vault and tap a dot to assemble your AI Bridge v0.3.0 setup.</p><br><button class="cta l" id="toc">Go to Agent hub</button><div class="repo"><span>jacxishipping/bridgeai3</span><a href="${REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub →</a></div>`;
+  box.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{stack[b.dataset.k].q+=+b.dataset.d;stackUI(false)});
+  const r=$('#res');if(r)r.onclick=()=>stackUI(true);
+  const t=$('#toc');if(t)t.onclick=()=>{openBox(false);go(3)}
+}
+function openBox(o){box.classList.toggle('open',o);bb.setAttribute('aria-expanded',o);if(o){closePins();stackUI(false)}}
+bb.onclick=()=>openBox(!box.classList.contains('open'));stackUI(false);stock();
+
+/* ---------- input ---------- */
+let drag=null;
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,lx:look.tx,ly:look.ty,m:0};cv.setPointerCapture(e.pointerId);cv.classList.add('drag');openBox(false)});
+cv.addEventListener('pointermove',e=>{mouse.x=e.clientX/W-.5;mouse.y=e.clientY/H-.5;if(!drag)return;const v=view();drag.m=Math.max(drag.m,Math.hypot(e.clientX-drag.x,e.clientY-drag.y));
+  if(nodeNow<=1&&pos<=1.01){look.tx=drag.lx-(e.clientX-drag.x)/W*2;look.ty=drag.ly-(e.clientY-drag.y)/H*2}
+  else{look.tx=drag.lx-(e.clientX-drag.x)/v.fw*1.15;look.ty=drag.ly-(e.clientY-drag.y)/(v.fw*9/16)*1.15}if(drag.m>30&&pos>1.5)hinted=Math.max(hinted,3)});
+const end=()=>{if(drag&&drag.m<6)closePins();drag=null;cv.classList.remove('drag');if(nodeNow<=1)look.tx=look.ty=0};
+cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+cv.addEventListener('wheel',e=>{e.preventDefault();if(pos<1||(tw&&tw.to<1))return;if(tw){if(tw.t>.15)return;tw=null}closePins();vel=clamp(vel-(-e.deltaY)*.0011,-.42,.42);wheelT=.12;hinted++},{passive:false});
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;if(e.code==='Escape'){if(box.classList.contains('open'))openBox(false);else if(document.querySelector('.pin.open'))closePins();else go(1);return}
+  if(/^(Key[WASD]|Arrow)/.test(e.code)){e.preventDefault();if(!keys[e.code]){keys[e.code]=1;if(/W|S|Up|Down/.test(e.code))closePins();hinted++}}});
+addEventListener('keyup',e=>{keys[e.code]=0});addEventListener('blur',()=>{for(const k in keys)keys[k]=0});
+
+/* ---------- run ---------- */
+let t0=0;function frame(now){const dt=Math.min(.05,(now-t0)/1000||.016);t0=now;const mv=step(dt);pump(mv);if(dirty){dirty=false;draw()}ui();requestAnimationFrame(frame)}
+const veil=$('#veil'),bar=veil.firstElementChild;let vp=0;const prog=setInterval(()=>{vp+=(90-vp)*.06;bar.style.setProperty('--p',vp+'%')},50);
+still(1,'base').ready.then(()=>document.fonts.ready).then(()=>{clearInterval(prog);bar.style.setProperty('--p','100%');setTimeout(()=>veil.classList.add('go'),160);next();
+  const q=[];Object.keys(C.nodes[1].fx).forEach(f=>q.push([1,f]));for(const i of[2,3,4,5,6,0]){q.push([i,'base']);Object.keys(C.nodes[i].fx).forEach(f=>q.push([i,f]))}
+  (async()=>{for(let i=0;i<q.length;i+=3)await Promise.all(q.slice(i,i+3).map(([n,f])=>still(n,f).ready))})()});
+requestAnimationFrame(frame);
+window.__tour={go,set,segs,stills,get pos(){return pos},get settled(){return settled&&sharp===1},look};
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+AI Bridge (jacxishipping/bridgeai3) Walk-In Website
+- All station visuals (node0..node6 WebP stills, switch layers) and transition walk clips (clip0..clip5.mp4) in assets/ were custom-generated for AI Bridge (v0.3.0).
+- Interactive walk-in WebGL engine and layout adapted from Motionsites-AI/bakery-tour (MIT License).
