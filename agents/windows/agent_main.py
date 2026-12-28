@@ -53,7 +53,7 @@ def _resolve_saved_config(control_url: str, device_token: str, token_file: Path)
         if gui_cfg.is_file():
             try:
                 data = json.loads(gui_cfg.read_text(encoding="utf-8"))
-                if (not resolved_url or resolved_url == env_default_url) and data.get("control_url"):
+                if not resolved_url and data.get("control_url"):
                     resolved_url = str(data["control_url"]).strip()
                 if not resolved_tok and data.get("device_token"):
                     resolved_tok = app_runtime.unseal_token(str(data["device_token"]).strip())
@@ -68,7 +68,7 @@ def _resolve_saved_config(control_url: str, device_token: str, token_file: Path)
                         continue
                     k, v = line.split("=", 1)
                     k, v = k.strip(), v.strip().strip('"').strip("'")
-                    if k == "AI_BRIDGE_CONTROL_URL" and v and (not resolved_url or resolved_url == env_default_url):
+                    if k == "AI_BRIDGE_CONTROL_URL" and v and not resolved_url:
                         resolved_url = v
                     elif k == "AI_BRIDGE_DEVICE_TOKEN" and v and not resolved_tok:
                         resolved_tok = app_runtime.unseal_token(v)
@@ -78,7 +78,7 @@ def _resolve_saved_config(control_url: str, device_token: str, token_file: Path)
         if cmd_file.is_file():
             try:
                 text = cmd_file.read_text(encoding="utf-8", errors="ignore")
-                if not resolved_url or resolved_url == env_default_url:
+                if not resolved_url:
                     m = re.search(r"AI_BRIDGE_CONTROL_URL\s*=\s*([^\r\n]+)", text)
                     if m:
                         resolved_url = m.group(1).strip().strip('"')
@@ -101,7 +101,10 @@ def main() -> None:
         default="run",
         help="Subcommand to execute (default: run).",
     )
-    parser.add_argument("--control-url", default=os.environ.get("AI_BRIDGE_CONTROL_URL", "http://127.0.0.1:8000"))
+    # Default is empty (not the localhost fallback) so an explicit --control-url
+    # or AI_BRIDGE_CONTROL_URL is never mistaken for "unset" and silently
+    # replaced by a saved config pointing at a different control plane.
+    parser.add_argument("--control-url", default=os.environ.get("AI_BRIDGE_CONTROL_URL", ""))
     parser.add_argument("--device-token", default=os.environ.get("AI_BRIDGE_DEVICE_TOKEN", ""))
     parser.add_argument(
         "--token-file",
