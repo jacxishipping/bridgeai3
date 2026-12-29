@@ -68,3 +68,9 @@ AI Bridge can attach a Gemini Live API session to an active `screen_relay` sessi
 
 This creates an AI Bridge managed Gemini conversation, separate from any already-open Gemini/ChatGPT/Grok chat. The first implementation supports NSL1 screen-relay sessions; it does not yet attach to WebRTC-only sessions. Configure `AI_BRIDGE_GEMINI_LIVE_MODEL` to override the default Live model.
 
+## 6. Latest screen frame for a local MCP client
+
+Install `ai-bridge[live-vision]` in the Python environment running the stdio MCP server. Create a **view-only** `screen_relay` session in the dashboard, then call `attach_mcp_screen_feed(session_id)` with its ID. Call `get_mcp_screen_frame()` to return the latest JPEG as MCP image content; call `detach_mcp_screen_feed()` when finished. Attaching and reading require the normal sensitive desktop-tool policy and approval. The feed is limited to one subscriber per MCP process and expires after five minutes. It disconnects if the session ends or changes mode or transport. Detaching does not terminate the dashboard session.
+
+The Windows agent sends its existing NSL1/H.264 stream to the control plane; the MCP server decodes it and retains only the latest sampled JPEG, scaled to at most 1024 pixels on its longest edge. Image and source dimensions are returned so coordinates can be translated. The subscriber rejects frames decoded more than five seconds ago; `decoded_age_ms` measures time since decoding, not capture-to-model latency. This is not a private codec or continuous video input to Copilot: the client must call the frame tool to send an image to the model. The MCP connection and control-plane connection must be appropriately secured.
+

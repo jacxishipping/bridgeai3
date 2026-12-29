@@ -22,6 +22,7 @@ behavior.
 from __future__ import annotations
 
 import argparse
+import base64
 import functools
 import hashlib
 import hmac
@@ -31,6 +32,7 @@ import os
 import platform
 import secrets
 import sys
+import threading
 import time
 from typing import Any, Literal
 
@@ -458,7 +460,9 @@ def _summarize_result(result: Any) -> str:
     if isinstance(result, list):
         texts = []
         for item in result:
-            if isinstance(item, dict):
+            if isinstance(item, ImageContent):
+                texts.append("<image omitted>")
+            elif isinstance(item, dict):
                 item = {k: v for k, v in item.items()
                         if k not in ("base64_data", "image_base64", "data")}
                 texts.append(json.dumps(item, default=str)[:400])
@@ -1439,6 +1443,74 @@ def view_live_screen(
     else:
         res = capture_desktop_frame(scale=scale, quality=quality, device=device)
     return _to_vision_content(res)
+
+
+_SCREEN_FEED_STDIO_ENABLED = False
+_MCP_SCREEN_FEED = None
+_MCP_SCREEN_FEED_LOCK = threading.Lock()
+
+
+@mcp.tool()
+@_gated
+def attach_mcp_screen_feed(session_id: str) -> dict:
+    """Subscribe to an existing view-only NSL1 screen-relay session for up to five minutes.
+
+    Start the view-only session in the dashboard first. This tool is available only
+    on stdio MCP. Use get_mcp_screen_frame to retrieve a recent image.
+    """
+    global _MCP_SCREEN_FEED
+    if not _SCREEN_FEED_STDIO_ENABLED:
+        raise PermissionError("The MCP screen feed is available only over stdio.")
+    if not session_id or len(session_id) > 128:
+        raise ValueError("Invalid screen session ID.")
+    from urllib.parse import quote
+
+    import av  # noqa: F401
+    from PIL import Image  # noqa: F401
+
+    from .mcp_screen_feed import ScreenFeed
+
+    with _MCP_SCREEN_FEED_LOCK:
+        if _MCP_SCREEN_FEED is not None:
+            raise RuntimeError("Detach the current screen feed before attaching another.")
+        _consume_local_approval("attach_mcp_screen_feed")
+        session = _control_api_request("GET", f"/api/v1/sessions/{quote(session_id, safe='')}")
+        if session.get("mode") != "view_only" or session.get("transport") != "screen_relay" or session.get("status") in ("ended", "error"):
+            raise ValueError("An active view-only screen-relay session is required.")
+        feed = ScreenFeed(CONTROL_URL, _admin_token(), session_id)
+        feed.start()
+        _MCP_SCREEN_FEED = feed
+    return {"session_id": session_id, "status": "connecting", "expires_in_seconds": 300}
+
+
+@mcp.tool()
+@_gated
+def get_mcp_screen_frame() -> list:
+    """Return the latest decoded screen frame as an MCP image."""
+    with _MCP_SCREEN_FEED_LOCK:
+        if not _SCREEN_FEED_STDIO_ENABLED or _MCP_SCREEN_FEED is None:
+            raise RuntimeError("No MCP screen feed is attached.")
+        _consume_local_approval("get_mcp_screen_frame")
+        image, age, metadata = _MCP_SCREEN_FEED.latest()
+    return _to_vision_content({
+        "base64_data": base64.b64encode(image).decode("ascii"),
+        "mime_type": "image/jpeg",
+        "decoded_age_ms": round(age * 1000),
+        **metadata,
+    })
+
+
+@mcp.tool()
+@_gated
+def detach_mcp_screen_feed() -> dict:
+    """Detach the local MCP subscriber without stopping the dashboard's screen session."""
+    global _MCP_SCREEN_FEED
+    with _MCP_SCREEN_FEED_LOCK:
+        if not _SCREEN_FEED_STDIO_ENABLED or _MCP_SCREEN_FEED is None:
+            raise RuntimeError("No MCP screen feed is attached.")
+        _MCP_SCREEN_FEED.stop()
+        _MCP_SCREEN_FEED = None
+    return {"status": "detached"}
 
 
 @mcp.tool()
@@ -2843,6 +2915,8 @@ def main(argv: list[str] | None = None) -> None:
         app = create_http_app()
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     else:
+        global _SCREEN_FEED_STDIO_ENABLED
+        _SCREEN_FEED_STDIO_ENABLED = True
         mcp.run(transport="stdio")
 
 if __name__ == "__main__":

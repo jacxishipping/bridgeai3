@@ -1,0 +1,174 @@
+"""MCP view-only relay subscriber tests."""
+from __future__ import annotations
+
+import asyncio
+import fractions
+import io
+import json
+import queue
+import threading
+import time
+
+import pytest
+from PIL import Image
+
+from ai_bridge import mcp_screen_feed, screen_relay, server
+from ai_bridge.policy import Policy, decide
+
+
+def _encoded_frames(width=64, height=48):
+    av = pytest.importorskip("av")
+    encoder = av.CodecContext.create("libx264", "w")
+    encoder.width = width
+    encoder.height = height
+    encoder.pix_fmt = "yuv420p"
+    encoder.time_base = fractions.Fraction(1, 30)
+    encoder.options = {"preset": "ultrafast", "tune": "zerolatency"}
+    encoder.open()
+    packets = []
+    for i, color in enumerate(("red", "blue", "green")):
+        frame = av.VideoFrame.from_image(Image.new("RGB", (width, height), color))
+        frame.pts = i
+        packets.extend(encoder.encode(frame))
+    assert len(packets) == 3
+    return [
+        screen_relay.encode_nsl1_video_frame(
+            bytes(packet), width=width, height=height, timestamp_us=i * 33333, is_keyframe=packet.is_keyframe, seq=i + 1
+        )
+        for i, packet in enumerate(packets)
+    ]
+
+
+def test_real_h264_latest_frame_and_stale_rejection(monkeypatch):
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    packets = _encoded_frames()
+    feed._accept_video(packets[0])
+    with pytest.raises(RuntimeError, match="No decoded"):
+        feed.latest()  # A cached keyframe alone does not establish freshness.
+    feed._accept_video(packets[1])
+    image, _, metadata = feed.latest()
+    assert Image.open(io.BytesIO(image)).size == (64, 48)
+    assert metadata["source_width"] == metadata["width"] == 64
+    monkeypatch.setattr(mcp_screen_feed.time, "monotonic", lambda: feed._captured_at + 6)
+    with pytest.raises(RuntimeError, match="stale"):
+        feed.latest()
+
+
+def test_large_frames_are_scaled_with_source_geometry():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    for packet in _encoded_frames(1280, 720)[:2]:
+        feed._accept_video(packet)
+    image, _, metadata = feed.latest()
+    assert Image.open(io.BytesIO(image)).size == (1024, 576)
+    assert (metadata["source_width"], metadata["source_height"]) == (1280, 720)
+
+
+def test_sequence_gap_discards_image_until_new_frame():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    packets = _encoded_frames()
+    feed._accept_video(packets[0])
+    feed._accept_video(packets[1])
+    assert feed.latest()[0]
+    feed._accept_video(screen_relay.encode_nsl1_video_frame(b"\x00", width=64, height=48, timestamp_us=3, is_keyframe=False, seq=9))
+    # A missing frame can invalidate the decoder and previously decoded image.
+    with pytest.raises(RuntimeError):
+        feed.latest()
+
+
+def test_policy_requires_desktop_and_sensitive_opt_in():
+    for tool in ("attach_mcp_screen_feed", "get_mcp_screen_frame"):
+        assert not decide(Policy(), tool).allowed
+        assert not decide(Policy(desktop_enabled=True), tool).allowed
+        assert decide(Policy(desktop_enabled=True, allow_tier3=True), tool).allowed
+    assert decide(Policy(), "detach_mcp_screen_feed").allowed
+
+
+def test_tools_validate_session_and_do_not_log_image(monkeypatch):
+    monkeypatch.setenv("AI_BRIDGE_DESKTOP_ENABLED", "1")
+    monkeypatch.setenv("AI_BRIDGE_ALLOW_TIER3", "1")
+    monkeypatch.setattr(server, "_SCREEN_FEED_STDIO_ENABLED", True)
+    monkeypatch.setattr(server, "_MCP_SCREEN_FEED", None)
+    monkeypatch.setattr(server, "_admin_token", lambda: "secret")
+    monkeypatch.setattr(server, "_control_api_request", lambda *a, **k: {"mode": "ai_assisted", "transport": "screen_relay"})
+    with pytest.raises(ValueError, match="view-only"):
+        server.attach_mcp_screen_feed("session_1")
+
+    class FakeFeed:
+        def latest(self):
+            return b"private-image", 0.1, {"width": 64, "source_width": 64}
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(server, "_MCP_SCREEN_FEED", FakeFeed())
+    image = server.get_mcp_screen_frame()
+    assert image[0].type == "image"
+    assert json.loads(image[1].text)["decoded_age_ms"] == 100
+    assert image[0].data not in server._summarize_result(image)
+    assert server.detach_mcp_screen_feed()["status"] == "detached"
+
+
+def test_stopped_feed_is_not_readable():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    feed._image = b"old"
+    feed._captured_at = time.monotonic()
+    feed._stop.set()
+    with pytest.raises(RuntimeError, match="stopped"):
+        feed.latest()
+
+
+@pytest.mark.parametrize(
+    ("end_event", "error"),
+    [
+        ({"type": "session_terminated"}, "stopped"),
+        ({"type": "session_updated", "session": {"mode": "ai_assisted", "transport": "screen_relay"}}, "disconnected"),
+    ],
+)
+def test_websocket_delivery_and_session_termination(end_event, error):
+    from websockets.legacy.server import serve
+
+    packets = _encoded_frames()
+    ready = queue.Queue()
+    terminate = threading.Event()
+    received = []
+
+    async def handler(ws, path):
+        received.append((path, ws.request_headers["X-Admin-Token"]))
+        await ws.send(json.dumps({"type": "session_snapshot", "session": {"mode": "view_only", "transport": "screen_relay", "status": "streaming"}}))
+        for packet in packets:
+            await ws.send(packet)
+        received.append(screen_relay.decode_nsl1_frame(await ws.recv()).msg_type)
+        await asyncio.to_thread(terminate.wait, 5)
+        await ws.send(json.dumps(end_event))
+
+    async def run_server():
+        async with serve(handler, "127.0.0.1", 0) as listener:
+            ready.put(listener.sockets[0].getsockname()[1])
+            await asyncio.to_thread(terminate.wait, 5)
+            await asyncio.sleep(0.2)
+
+    thread = threading.Thread(target=lambda: asyncio.run(run_server()), daemon=True)
+    thread.start()
+    port = ready.get(timeout=5)
+    feed = mcp_screen_feed.ScreenFeed(f"http://127.0.0.1:{port}", "test-token", "session_1")
+    feed.start()
+    try:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                image, _, _ = feed.latest()
+                break
+            except RuntimeError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
+        assert Image.open(io.BytesIO(image)).size == (64, 48)
+        assert received == [("/api/v1/ws/sessions/session_1", "test-token"), screen_relay.NSL1_MSG_ACK]
+        terminate.set()
+        feed._thread.join(timeout=3)
+        with pytest.raises(RuntimeError, match=error):
+            feed.latest()
+    finally:
+        terminate.set()
+        feed.stop()
+        thread.join(timeout=3)

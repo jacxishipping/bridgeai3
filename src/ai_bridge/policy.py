@@ -79,6 +79,9 @@ TOOL_TIERS: dict[str, RiskTier] = {
     "start_live_screen_analysis": RiskTier.SENSITIVE,
     "stop_live_screen_analysis": RiskTier.SENSITIVE,
     "get_live_screen_analysis": RiskTier.READ_ONLY,
+    "attach_mcp_screen_feed": RiskTier.SENSITIVE,
+    "get_mcp_screen_frame": RiskTier.SENSITIVE,
+    "detach_mcp_screen_feed": RiskTier.READ_ONLY,
     "update_fleet_agent": RiskTier.SENSITIVE,
     "rollback_fleet_agent": RiskTier.SENSITIVE,
     "ocr_screen": RiskTier.SENSITIVE,
@@ -327,6 +330,8 @@ def decide(policy: Policy, tool: str, *, approval_granted: bool = False, device_
         desktop_tools = {
             "capture_desktop_screenshot",
             "capture_desktop_frame",
+            "attach_mcp_screen_feed",
+            "get_mcp_screen_frame",
             "take_screenshot",
             "start_webrtc_stream",
             "launch_approved_application",
