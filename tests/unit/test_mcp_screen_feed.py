@@ -76,6 +76,48 @@ def test_snapshots_use_newest_frame_without_sampling_delay():
     assert feed.latest()[0] is newest
 
 
+def test_bursts_keep_recent_distinct_frames_and_support_roi():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    now = time.monotonic()
+    fingerprints = {"red": 1, "blue": 2, "green": 3}
+    samples = [
+        mcp_screen_feed.ScreenFrame(
+            image=Image.new("RGB", (320, 240), color=color),
+            captured_at=now + index * 0.05,
+            metadata={"source_width": 320, "source_height": 240, "transport_frame_bytes": 100},
+            fingerprint=fingerprints[color],
+        )
+        for index, color in enumerate(("red", "blue", "blue", "green", "green"))
+    ]
+    feed._history.extend(samples)
+    frames = feed.burst(
+        count=4,
+        interval_ms=50,
+        unique_only=True,
+        max_dimension=160,
+        roi=(80, 60, 160, 120),
+    )
+    assert len(frames) == 3
+    assert [frame["captured_at"] for frame in frames] == pytest.approx([now, now + 0.05, now + 0.15])
+    assert Image.open(io.BytesIO(__import__("base64").b64decode(frames[0]["base64_data"]))).size == (160, 120)
+    assert (frames[0]["crop_x"], frames[0]["crop_y"]) == (80, 60)
+    assert (frames[0]["crop_source_width"], frames[0]["crop_source_height"]) == (160, 120)
+
+
+def test_burst_before_action_prefers_recent_history():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    now = time.monotonic()
+    for index, color in enumerate(("red", "green", "blue")):
+        feed._history.append(mcp_screen_feed.ScreenFrame(
+            image=Image.new("RGB", (64, 48), color=color),
+            captured_at=now + index,
+            metadata={"source_width": 64, "source_height": 48, "transport_frame_bytes": 100},
+            fingerprint=index + 1,
+        ))
+    frames = feed.burst(count=2, interval_ms=25, before=now + 2.5)
+    assert [frame["captured_at"] for frame in frames] == pytest.approx([now + 1, now + 2])
+
+
 def test_post_action_frame_wait_and_coordinate_mapping():
     feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
     packets = _encoded_frames(1920, 1080)
@@ -119,7 +161,7 @@ def test_live_interaction_maps_coordinates_and_uses_feed(monkeypatch, tmp_path):
 
     monkeypatch.setattr(feed, "wait_after", wait_after)
     monkeypatch.setattr(server, "capture_desktop_frame", lambda **kw: pytest.fail("Must use relay, not capture"))
-    result = server.interact_and_view_screen("move", x=640, y=360, live_feed=True, settle_ms=0)
+    result = server.interact_and_view_screen("move", x=640, y=360, live_feed=True, settle_ms=0, frame_count=1)
     assert moves == [{"x": 960, "y": 540, "device": "device_1"}]
     assert result[0].type == "image"
     assert json.loads(result[-1].text)["action_result"]["ok"] is True
@@ -139,6 +181,55 @@ def test_live_interaction_denied_before_input(monkeypatch, tmp_path):
         server.interact_and_view_screen("move", x=10, y=10, live_feed=True, settle_ms=0)
 
 
+def test_live_interaction_returns_pre_and_post_frame_burst(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI_BRIDGE_DESKTOP_ENABLED", "1")
+    monkeypatch.setenv("AI_BRIDGE_ALLOW_TIER3", "1")
+    monkeypatch.setenv("AI_BRIDGE_MCP_AUDIT_FILE", str(tmp_path / "audit.jsonl"))
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1", "device_1")
+    feed.latest = lambda **kwargs: (b"image", 0.0, {"width": 64, "height": 48, "source_width": 64, "source_height": 48})
+    feed.source_coordinates = lambda x, y: (x, y)
+    feed.wait_after = lambda after: None
+    calls = []
+
+    def burst(**kwargs):
+        calls.append(kwargs)
+        kind = "pre" if kwargs.get("before") is not None else "post"
+        return [{
+            "base64_data": __import__("base64").b64encode(kind.encode()).decode(),
+            "mime_type": "image/jpeg",
+            "captured_at": kwargs.get("before") or kwargs.get("after") or 0.0,
+            "decoded_age_ms": 1,
+            "width": 32,
+            "height": 24,
+            "source_width": 64,
+            "source_height": 48,
+        }]
+
+    feed.burst = burst
+    monkeypatch.setattr(server, "_MCP_SCREEN_FEED", feed)
+    monkeypatch.setattr(server, "_SCREEN_FEED_STDIO_ENABLED", True)
+    monkeypatch.setattr(server, "_resolve_target_device", lambda device: device)
+    monkeypatch.setattr(server, "mouse_move", lambda **kw: {"ok": True})
+
+    result = server.interact_and_view_screen(
+        "move",
+        x=1,
+        y=2,
+        live_feed=True,
+        settle_ms=0,
+        frame_count=4,
+        roi_x=0,
+        roi_y=0,
+        roi_width=32,
+        roi_height=24,
+    )
+    assert len([item for item in result if item.type == "image"]) == 2
+    assert calls[0]["before"] is not None
+    assert calls[1]["after"] is not None
+    assert calls[0]["roi"] == calls[1]["roi"] == (0, 0, 32, 24)
+    assert json.loads(result[-1].text)["action_result"]["action_executed"] == "move"
+
+
 def test_sequence_gap_discards_image_until_new_frame():
     feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
     packets = _encoded_frames()
@@ -152,7 +243,7 @@ def test_sequence_gap_discards_image_until_new_frame():
 
 
 def test_policy_requires_desktop_and_sensitive_opt_in():
-    for tool in ("attach_mcp_screen_feed", "get_mcp_screen_frame"):
+    for tool in ("attach_mcp_screen_feed", "get_mcp_screen_frame", "get_mcp_screen_frames"):
         assert not decide(Policy(), tool).allowed
         assert not decide(Policy(desktop_enabled=True), tool).allowed
         assert decide(Policy(desktop_enabled=True, allow_tier3=True), tool).allowed
@@ -181,6 +272,24 @@ def test_tools_validate_session_and_do_not_log_image(monkeypatch):
     assert image[0].type == "image"
     assert json.loads(image[1].text)["decoded_age_ms"] == 100
     assert image[0].data not in server._summarize_result(image)
+
+    class BurstFeed(FakeFeed):
+        def burst(self, **kwargs):
+            return [{
+                "base64_data": __import__("base64").b64encode(b"private-frame").decode(),
+                "mime_type": "image/jpeg",
+                "captured_at": 1.0,
+                "decoded_age_ms": 10,
+                "width": 64,
+                "height": 48,
+                "source_width": 64,
+                "source_height": 48,
+            }]
+
+    monkeypatch.setattr(server, "_MCP_SCREEN_FEED", BurstFeed())
+    frames = server.get_mcp_screen_frames(count=4, roi_x=1, roi_y=2, roi_width=3, roi_height=4)
+    assert len([item for item in frames if item.type == "image"]) == 1
+    assert frames[0].data not in server._summarize_result(frames)
     assert server.detach_mcp_screen_feed()["status"] == "detached"
 
 

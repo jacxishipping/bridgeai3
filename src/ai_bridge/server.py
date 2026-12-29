@@ -539,6 +539,17 @@ class _ScreenshotArgs(BaseModel):
     quality: int = Field(default=75, ge=20, le=95)
 
 
+class _ScreenBurstArgs(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    count: int = Field(default=4, ge=1, le=8)
+    interval_ms: int = Field(default=50, ge=25, le=500)
+    max_dimension: int = Field(default=960, ge=256, le=1280)
+    roi_x: int | None = Field(default=None, ge=0, le=100000)
+    roi_y: int | None = Field(default=None, ge=0, le=100000)
+    roi_width: int | None = Field(default=None, ge=1, le=100000)
+    roi_height: int | None = Field(default=None, ge=1, le=100000)
+
+
 class _ShellArgs(BaseModel):
     model_config = ConfigDict(extra="ignore")
     command: str = Field(min_length=1, max_length=100000)
@@ -581,6 +592,7 @@ _TOOL_VALIDATORS: dict[str, type[BaseModel]] = {
     "capture_desktop_frame": _ScreenshotArgs,
     "view_live_screen": _ScreenshotArgs,
     "interact_and_view_screen": _ScreenshotArgs,
+    "get_mcp_screen_frames": _ScreenBurstArgs,
     "run_shell": _ShellArgs,
     "desktop_execute_command": _ShellArgs,
     "write_file": _WriteFileArgs,
@@ -1506,6 +1518,61 @@ def get_mcp_screen_frame(after: float | None = None) -> list:
     })
 
 
+def _mcp_burst_content(frames: list[dict], *, action_result: dict | None = None) -> list:
+    content = []
+    metadata = []
+    for frame in frames:
+        content.append(ImageContent(
+            type="image",
+            data=str(frame["base64_data"]),
+            mimeType=str(frame.get("mime_type") or "image/jpeg"),
+        ))
+        metadata.append({key: value for key, value in frame.items() if key not in ("base64_data", "mime_type")})
+    summary = {"frame_count": len(frames), "frames": metadata}
+    if action_result is not None:
+        summary["action_result"] = action_result
+    content.append(TextContent(type="text", text=json.dumps(summary)))
+    return content
+
+
+@mcp.tool()
+@_gated
+def get_mcp_screen_frames(
+    count: int = 4,
+    interval_ms: int = 50,
+    unique_only: bool = True,
+    max_dimension: int = 960,
+    roi_x: int | None = None,
+    roi_y: int | None = None,
+    roi_width: int | None = None,
+    roi_height: int | None = None,
+) -> list:
+    """Return a bounded burst of timestamped, change-aware MCP screen images.
+
+    The feed retains up to 16 samples at approximately 20 FPS. Set all four
+    roi_* fields to crop to a source-pixel region before JPEG scaling.
+    """
+    roi_values = (roi_x, roi_y, roi_width, roi_height)
+    roi = None
+    if any(value is not None for value in roi_values):
+        if any(value is None for value in roi_values):
+            raise ValueError("Specify roi_x, roi_y, roi_width, and roi_height together.")
+        roi = tuple(int(value) for value in roi_values)
+    with _MCP_SCREEN_FEED_LOCK:
+        if not _SCREEN_FEED_STDIO_ENABLED or _MCP_SCREEN_FEED is None:
+            raise RuntimeError("No MCP screen feed is attached.")
+        _consume_local_approval("get_mcp_screen_frames")
+        feed = _MCP_SCREEN_FEED
+    frames = feed.burst(
+        count=count,
+        interval_ms=interval_ms,
+        unique_only=unique_only,
+        max_dimension=max_dimension,
+        roi=roi,
+    )
+    return _mcp_burst_content(frames)
+
+
 @mcp.tool()
 @_gated
 def detach_mcp_screen_feed() -> dict:
@@ -1590,6 +1657,14 @@ def interact_and_view_screen(
     quality: int = 75,
     device: str | None = None,
     live_feed: bool = False,
+    frame_count: int = 4,
+    frame_interval_ms: int = 50,
+    include_before: bool = True,
+    unique_frames: bool = True,
+    roi_x: int | None = None,
+    roi_y: int | None = None,
+    roi_width: int | None = None,
+    roi_height: int | None = None,
 ) -> list:
     """Execute a GUI action on the Windows desktop, wait briefly for the UI to settle, and immediately return the updated live screen as a native MCP ImageContent block in a single round-trip.
     action: 'click', 'double_click', 'right_click', 'move', 'scroll', 'type', 'press', 'hotkey', 'click_text', 'click_element', 'focus_window', 'launch_app', or 'none'.
@@ -1602,12 +1677,18 @@ def interact_and_view_screen(
     live_feed: When True, use the attached view-only relay and return a post-action frame.
       Targets that relay's device and maps coordinates from its last returned image.
       Cannot be combined with annotate. Scale and quality apply only to on-demand capture.
+    frame_count: Number of temporal samples to return with a live action (1-8).
+    include_before: Include recent pre-action samples as well as post-action samples.
+    unique_frames: Suppress visually duplicate frames.
+    roi_x/roi_y/roi_width/roi_height: Optional source-pixel crop, supplied as all four values.
     device (optional): Target Windows device name/ID, or automatically routes to the active Windows machine."""
     import time as _time
 
     act = (action or "none").strip().lower()
     action_res: dict = {"action": act}
     feed = None
+    pre_action_at = None
+    pre_frames: list[dict] = []
     if live_feed:
         if annotate:
             raise ValueError("Live-feed frames do not support annotations.")
@@ -1616,6 +1697,8 @@ def interact_and_view_screen(
         if feed is None:
             raise RuntimeError("No MCP screen feed is attached.")
         decision = _gate_tool("get_mcp_screen_frame")
+        if frame_count > 1:
+            decision = _gate_tool("get_mcp_screen_frames")
         if not decision.allowed:
             code = ErrorCode.APPROVAL_REQUIRED if decision.needs_approval else ErrorCode.POLICY_DENIED
             raise PermissionError(error_detail(code, decision.reason))
@@ -1625,6 +1708,22 @@ def interact_and_view_screen(
         if x is not None or y is not None:
             x, y = feed.source_coordinates(x, y)
         feed.latest()
+        roi_values = (roi_x, roi_y, roi_width, roi_height)
+        roi = None
+        if any(value is not None for value in roi_values):
+            if any(value is None for value in roi_values):
+                raise ValueError("Specify roi_x, roi_y, roi_width, and roi_height together.")
+            roi = tuple(int(value) for value in roi_values)
+        pre_action_at = _time.monotonic()
+        pre_limit = max(1, min(int(frame_count), 8) // 2) if include_before else 0
+        if pre_limit:
+            pre_frames = feed.burst(
+                count=pre_limit,
+                interval_ms=frame_interval_ms,
+                unique_only=unique_frames,
+                roi=roi,
+                before=pre_action_at,
+            )
 
     # The model sees the previous frame, which may have been scaled for
     # streaming. Map those image coordinates back to physical screen pixels
@@ -1673,19 +1772,35 @@ def interact_and_view_screen(
     except Exception as exc:
         action_res = {"ok": False, "action": act, "error": str(exc)}
 
+    action_finished_at = _time.monotonic()
     wait_s = max(0.0, min(float(settle_ms or 0), 5000.0)) / 1000.0
     if wait_s > 0:
         _time.sleep(wait_s)
 
     if live_feed:
-        after = _time.monotonic()
+        after = action_finished_at
         feed.wait_after(after)
         with _MCP_SCREEN_FEED_LOCK:
             if _MCP_SCREEN_FEED is not feed:
                 raise RuntimeError("The attached screen feed changed during the action.")
-        content = get_mcp_screen_frame(after=after)
-        content.append(TextContent(type="text", text=json.dumps({"action_executed": act, "action_result": action_res})))
-        return content
+        if frame_count <= 1:
+            content = get_mcp_screen_frame(after=after)
+            content.append(TextContent(type="text", text=json.dumps({"action_executed": act, "action_result": action_res})))
+            return content
+        post_limit = max(1, min(int(frame_count), 8) - len(pre_frames))
+        post_frames = feed.burst(
+            count=post_limit,
+            interval_ms=frame_interval_ms,
+            unique_only=unique_frames,
+            roi=roi,
+            after=after,
+            wait=True,
+            timeout=max(0.25, min(2.0, post_limit * max(float(frame_interval_ms), 25) / 1000)),
+        )
+        return _mcp_burst_content(
+            [*pre_frames, *post_frames],
+            action_result={"action_executed": act, "action_result": action_res, "action_started_at": pre_action_at},
+        )
     elif annotate:
         frame = set_of_marks_screenshot(max_marks=40, device=device)
     else:
