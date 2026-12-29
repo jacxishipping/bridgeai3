@@ -1584,7 +1584,7 @@ def interact_and_view_screen(
     button: str = "left",
     clicks: int = 1,
     delta: int = -120,
-    settle_ms: int = 600,
+    settle_ms: int = 100,
     annotate: bool = False,
     scale: float = 0.75,
     quality: int = 75,
@@ -1597,7 +1597,7 @@ def interact_and_view_screen(
     text: Text to type (for 'type'), text on screen to click (for 'click_text'), window title (for 'focus_window'), or app name (for 'launch_app').
     key: Key or hotkey combo (e.g. 'enter', 'ctrl+l', 'alt+tab') for 'press' / 'hotkey'.
     mark_id: Numbered Set-of-Mark badge ID (e.g. '1', '2') for 'click_element'.
-    settle_ms: Milliseconds to wait after the action before capturing the screen (default 600ms).
+    settle_ms: Milliseconds to wait after the action before capturing the screen (default 100ms).
     annotate: When True, overlays numbered Set-of-Mark badges on the returned screenshot.
     live_feed: When True, use the attached view-only relay and return a post-action frame.
       Targets that relay's device and maps coordinates from its last returned image.

@@ -763,11 +763,14 @@ await RunTest("NamedPipeBridge: BuildCppWebRtcArguments formats monitor, fps, bi
 await RunTest("DesktopInputService: Speed profiles and Catmull-Rom spline smoothing", () =>
 {
     DesktopInputService.SetSpeedProfile("fast");
-    Assert(DesktopInputService.SpeedMultiplier < 0.7, "Expected fast speed multiplier < 0.7");
+    Assert(DesktopInputService.SpeedMultiplier == 0.0 && !DesktopInputService.HumanLikeInputEnabled,
+        "Expected fast profile to use direct input without artificial delays");
     DesktopInputService.SetSpeedProfile("careful");
-    Assert(DesktopInputService.SpeedMultiplier > 1.3, "Expected careful speed multiplier > 1.3");
+    Assert(DesktopInputService.SpeedMultiplier > 1.3 && DesktopInputService.HumanLikeInputEnabled,
+        "Expected careful speed multiplier > 1.3 with human-like motion enabled");
     DesktopInputService.SetSpeedProfile("natural");
-    Assert(Math.Abs(DesktopInputService.SpeedMultiplier - 1.0) < 0.001, "Expected natural speed multiplier == 1.0");
+    Assert(Math.Abs(DesktopInputService.SpeedMultiplier - 1.0) < 0.001 && DesktopInputService.HumanLikeInputEnabled,
+        "Expected natural speed multiplier == 1.0 with human-like motion enabled");
 
     var raw = new List<(int X, int Y)> { (100, 100), (200, 140), (300, 110), (400, 160) };
     var smoothed = DesktopInputService.SmoothStrokeCatmullRom(raw, 4);

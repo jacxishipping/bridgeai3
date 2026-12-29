@@ -227,7 +227,7 @@ public sealed class CppAgentSettings
     public string TurnCredential { get; set; } = "";
 
     [JsonPropertyName("input_speed_profile")]
-    public string InputSpeedProfile { get; set; } = "natural"; // fast | natural | careful
+    public string InputSpeedProfile { get; set; } = "fast"; // fast | natural | careful
 
     [JsonPropertyName("show_agent_cursor_halo")]
     public bool ShowAgentCursorHalo { get; set; } = true;

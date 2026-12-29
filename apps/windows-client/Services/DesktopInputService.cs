@@ -80,14 +80,16 @@ public static class DesktopInputService
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out PointStruct lpPoint);
 
-    public static bool HumanLikeInputEnabled { get; set; } = true;
+    public static bool HumanLikeInputEnabled { get; set; }
     public static double SpeedMultiplier { get; set; } = 1.0;
 
     public static void SetSpeedProfile(string? profile)
     {
-        SpeedMultiplier = (profile ?? "natural").Trim().ToLowerInvariant() switch
+        var normalized = (profile ?? "fast").Trim().ToLowerInvariant();
+        HumanLikeInputEnabled = normalized is not "fast";
+        SpeedMultiplier = normalized switch
         {
-            "fast" => 0.55,
+            "fast" => 0.0,
             "careful" => 1.45,
             _ => 1.0,
         };

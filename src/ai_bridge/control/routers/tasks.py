@@ -233,7 +233,7 @@ def create_tasks_router(ctx: ControlContext) -> APIRouter:
             rem = deadline - time.time()
             if rem <= 0:
                 return dict(row)
-            await asyncio.sleep(min(0.15, rem))
+            await asyncio.sleep(min(0.01, rem))
 
     @router.get("/api/tasks/{task_id}/result")
     def get_task_result(task_id: str, x_admin_token: str | None = Header(default=None), x_session_token: str | None = Header(default=None)):
