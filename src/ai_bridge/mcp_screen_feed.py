@@ -12,30 +12,32 @@ from .screen_relay import NSL1_MAX_PAYLOAD_BYTES, NSL1_MSG_VIDEO, decode_nsl1_fr
 
 MAX_FEED_SECONDS = 300
 MAX_FRAME_AGE_SECONDS = 5
-MAX_IMAGE_DIMENSION = 1024
+MAX_IMAGE_DIMENSION = 1280
 
 
 class ScreenFeed:
-    def __init__(self, control_url: str, token: str, session_id: str) -> None:
+    def __init__(self, control_url: str, token: str, session_id: str, device_id: str = "local") -> None:
         parts = urlsplit(control_url)
         if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
             raise ValueError("Invalid control-plane URL")
         scheme = "wss" if parts.scheme == "https" else "ws"
         path = parts.path.rstrip("/") + "/api/v1/ws/sessions/" + quote(session_id, safe="")
         self.url = urlunsplit((scheme, parts.netloc, path, "", ""))
+        self.device_id = device_id
         self._token = token
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="mcp-screen-feed", daemon=True)
         self._image: bytes | None = None
+        self._frame = None
         self._captured_at = 0.0
         self._metadata: dict[str, int] = {}
+        self._delivered_geometry: dict[str, int] = {}
         self._error = ""
         self._started = time.monotonic()
         self._decoder = None
         self._generation = None
         self._sequence = None
-        self._last_encoded = 0.0
         self._seen_video = False
 
     def start(self) -> None:
@@ -48,19 +50,53 @@ class ScreenFeed:
             raise RuntimeError("Screen feed did not stop in time.")
         with self._lock:
             self._image = None
+            self._frame = None
 
-    def latest(self) -> tuple[bytes, float, dict[str, int]]:
+    def source_coordinates(self, x: int | None, y: int | None) -> tuple[int | None, int | None]:
+        with self._lock:
+            geometry = self._delivered_geometry.copy()
+        if not geometry:
+            raise RuntimeError("Read a live frame before using image coordinates.")
+        return (
+            round(x * geometry["source_width"] / geometry["width"]) if x is not None else None,
+            round(y * geometry["source_height"] / geometry["height"]) if y is not None else None,
+        )
+
+    def latest(self, *, after: float | None = None) -> tuple[bytes, float, dict[str, int]]:
         with self._lock:
             if self._error:
                 raise RuntimeError(self._error)
             if self._stop.is_set():
                 raise RuntimeError("Screen feed is stopped or expired.")
-            if self._image is None:
+            if self._frame is None:
                 raise RuntimeError("No decoded screen frame is available yet.")
+            if after is not None and self._captured_at <= after:
+                raise RuntimeError("No screen frame decoded after the action is available yet.")
             age = time.monotonic() - self._captured_at
             if age > MAX_FRAME_AGE_SECONDS:
                 raise RuntimeError("The latest screen frame is stale; the relay may have stopped.")
-            return self._image, age, self._metadata.copy()
+            if self._image is None:
+                from PIL import Image
+
+                image = self._frame.to_image()
+                image.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.BILINEAR)
+                output = io.BytesIO()
+                image.save(output, format="JPEG", quality=85)
+                self._image = output.getvalue()
+                self._metadata.update(width=image.width, height=image.height)
+            self._delivered_geometry = self._metadata.copy()
+            return self._image, time.monotonic() - self._captured_at, self._metadata.copy()
+
+    def wait_after(self, after: float, timeout: float = 2.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._error or self._stop.is_set():
+                    raise RuntimeError(self._error or "Screen feed is stopped or expired.")
+                if self._frame is not None and self._captured_at > after:
+                    return
+            self._stop.wait(0.01)
+        raise RuntimeError("Timed out waiting for a screen frame decoded after the action.")
 
     def _accept_video(self, data: bytes) -> None:
         import av
@@ -76,6 +112,7 @@ class ScreenFeed:
             self._seen_video = False
             with self._lock:
                 self._image = None
+                self._frame = None
         self._sequence = packet.seq
         if self._decoder is None:
             if not packet.is_keyframe:
@@ -84,25 +121,16 @@ class ScreenFeed:
         _, _, _, annexb = decode_nsl1_video_payload(packet.payload)
         frames = self._decoder.decode(av.Packet(annexb))
         now = time.monotonic()
-        if frames and self._seen_video and now - self._last_encoded >= 0.2:
-            from PIL import Image
-
-            image = frames[-1].to_image()
-            source_width, source_height = image.size
-            image.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.BILINEAR)
-            output = io.BytesIO()
-            image.save(output, format="JPEG", quality=70)
+        if frames and self._seen_video:
             with self._lock:
-                self._image = output.getvalue()
+                self._frame = frames[-1]
+                self._image = None
                 self._captured_at = now
                 self._metadata = {
-                    "width": image.width,
-                    "height": image.height,
-                    "source_width": source_width,
-                    "source_height": source_height,
+                    "source_width": self._frame.width,
+                    "source_height": self._frame.height,
                     "transport_frame_bytes": len(data),
                 }
-            self._last_encoded = now
         self._seen_video = True
 
     def _run(self) -> None:
@@ -111,10 +139,12 @@ class ScreenFeed:
         except Exception as exc:
             with self._lock:
                 self._image = None
+                self._frame = None
                 self._error = f"Screen feed disconnected: {type(exc).__name__}"
         finally:
             with self._lock:
                 self._image = None
+                self._frame = None
                 self._token = ""
             self._stop.set()
 

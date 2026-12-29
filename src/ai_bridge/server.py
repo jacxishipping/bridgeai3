@@ -1477,7 +1477,10 @@ def attach_mcp_screen_feed(session_id: str) -> dict:
         session = _control_api_request("GET", f"/api/v1/sessions/{quote(session_id, safe='')}")
         if session.get("mode") != "view_only" or session.get("transport") != "screen_relay" or session.get("status") in ("ended", "error"):
             raise ValueError("An active view-only screen-relay session is required.")
-        feed = ScreenFeed(CONTROL_URL, _admin_token(), session_id)
+        device_id = str(session.get("device_id") or "")
+        if not device_id:
+            raise ValueError("The screen session has no device ID.")
+        feed = ScreenFeed(CONTROL_URL, _admin_token(), session_id, device_id)
         feed.start()
         _MCP_SCREEN_FEED = feed
     return {"session_id": session_id, "status": "connecting", "expires_in_seconds": 300}
@@ -1485,13 +1488,16 @@ def attach_mcp_screen_feed(session_id: str) -> dict:
 
 @mcp.tool()
 @_gated
-def get_mcp_screen_frame() -> list:
-    """Return the latest decoded screen frame as an MCP image."""
+def get_mcp_screen_frame(after: float | None = None) -> list:
+    """Return the latest decoded screen frame as an MCP image.
+
+    after: Optional monotonic timestamp; reject frames decoded before it.
+    """
     with _MCP_SCREEN_FEED_LOCK:
         if not _SCREEN_FEED_STDIO_ENABLED or _MCP_SCREEN_FEED is None:
             raise RuntimeError("No MCP screen feed is attached.")
         _consume_local_approval("get_mcp_screen_frame")
-        image, age, metadata = _MCP_SCREEN_FEED.latest()
+        image, age, metadata = _MCP_SCREEN_FEED.latest(after=after) if after is not None else _MCP_SCREEN_FEED.latest()
     return _to_vision_content({
         "base64_data": base64.b64encode(image).decode("ascii"),
         "mime_type": "image/jpeg",
@@ -1583,6 +1589,7 @@ def interact_and_view_screen(
     scale: float = 0.75,
     quality: int = 75,
     device: str | None = None,
+    live_feed: bool = False,
 ) -> list:
     """Execute a GUI action on the Windows desktop, wait briefly for the UI to settle, and immediately return the updated live screen as a native MCP ImageContent block in a single round-trip.
     action: 'click', 'double_click', 'right_click', 'move', 'scroll', 'type', 'press', 'hotkey', 'click_text', 'click_element', 'focus_window', 'launch_app', or 'none'.
@@ -1592,11 +1599,32 @@ def interact_and_view_screen(
     mark_id: Numbered Set-of-Mark badge ID (e.g. '1', '2') for 'click_element'.
     settle_ms: Milliseconds to wait after the action before capturing the screen (default 600ms).
     annotate: When True, overlays numbered Set-of-Mark badges on the returned screenshot.
+    live_feed: When True, use the attached view-only relay and return a post-action frame.
+      Targets that relay's device and maps coordinates from its last returned image.
+      Cannot be combined with annotate. Scale and quality apply only to on-demand capture.
     device (optional): Target Windows device name/ID, or automatically routes to the active Windows machine."""
     import time as _time
 
     act = (action or "none").strip().lower()
     action_res: dict = {"action": act}
+    feed = None
+    if live_feed:
+        if annotate:
+            raise ValueError("Live-feed frames do not support annotations.")
+        with _MCP_SCREEN_FEED_LOCK:
+            feed = _MCP_SCREEN_FEED if _SCREEN_FEED_STDIO_ENABLED else None
+        if feed is None:
+            raise RuntimeError("No MCP screen feed is attached.")
+        decision = _gate_tool("get_mcp_screen_frame")
+        if not decision.allowed:
+            code = ErrorCode.APPROVAL_REQUIRED if decision.needs_approval else ErrorCode.POLICY_DENIED
+            raise PermissionError(error_detail(code, decision.reason))
+        if device is not None and (_resolve_target_device(device) or "local") != feed.device_id:
+            raise ValueError("The action target does not match the attached screen feed.")
+        device = feed.device_id
+        if x is not None or y is not None:
+            x, y = feed.source_coordinates(x, y)
+        feed.latest()
 
     # The model sees the previous frame, which may have been scaled for
     # streaming. Map those image coordinates back to physical screen pixels
@@ -1605,7 +1633,7 @@ def interact_and_view_screen(
         _frame_scale = float(getattr(tools, "LAST_FRAME_SCALE", 1.0) or 1.0)
     except Exception:
         _frame_scale = 1.0
-    if 0.05 < _frame_scale < 0.999:
+    if not live_feed and 0.05 < _frame_scale < 0.999:
         if x is not None:
             x = int(round(float(x) / _frame_scale))
         if y is not None:
@@ -1649,7 +1677,16 @@ def interact_and_view_screen(
     if wait_s > 0:
         _time.sleep(wait_s)
 
-    if annotate:
+    if live_feed:
+        after = _time.monotonic()
+        feed.wait_after(after)
+        with _MCP_SCREEN_FEED_LOCK:
+            if _MCP_SCREEN_FEED is not feed:
+                raise RuntimeError("The attached screen feed changed during the action.")
+        content = get_mcp_screen_frame(after=after)
+        content.append(TextContent(type="text", text=json.dumps({"action_executed": act, "action_result": action_res})))
+        return content
+    elif annotate:
         frame = set_of_marks_screenshot(max_marks=40, device=device)
     else:
         frame = capture_desktop_frame(scale=scale, quality=quality, device=device)

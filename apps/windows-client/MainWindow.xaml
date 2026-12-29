@@ -1419,6 +1419,10 @@
                                                 <StackPanel>
                                                     <TextBlock Text="Advanced, Diagnostics &amp; Updates" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,12"/>
 
+                                                    <TextBlock Text="Copilot MCP Configuration" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"/>
+                                                    <TextBlock Text="Edit your local .copilot\mcp-config.json with JSON validation. Changes apply after restarting Copilot and can grant sensitive tool access." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,8"/>
+                                                    <Button Content="Edit MCP Configuration" Style="{StaticResource BtnStyle}" HorizontalAlignment="Left" Click="OnEditMcpConfigClick" Margin="0,0,0,16"/>
+
                                                     <TextBlock Text="Custom Update Manifest URL (optional override)" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6"/>
                                                     <TextBox x:Name="SetUpdateManifestUrlBox" Style="{StaticResource FieldStyle}" FontFamily="Consolas" Tag="https://.../api/updates/manifest" Margin="0,0,0,12"/>
 

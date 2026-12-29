@@ -56,11 +56,87 @@ def test_real_h264_latest_frame_and_stale_rejection(monkeypatch):
 
 def test_large_frames_are_scaled_with_source_geometry():
     feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
-    for packet in _encoded_frames(1280, 720)[:2]:
+    for packet in _encoded_frames(1920, 1080)[:2]:
         feed._accept_video(packet)
     image, _, metadata = feed.latest()
-    assert Image.open(io.BytesIO(image)).size == (1024, 576)
-    assert (metadata["source_width"], metadata["source_height"]) == (1280, 720)
+    assert Image.open(io.BytesIO(image)).size == (1280, 720)
+    assert (metadata["source_width"], metadata["source_height"]) == (1920, 1080)
+
+
+def test_snapshots_use_newest_frame_without_sampling_delay():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    packets = _encoded_frames()
+    feed._accept_video(packets[0])
+    feed._accept_video(packets[1])
+    first, _, _ = feed.latest()
+    assert feed.latest()[0] is first
+    feed._accept_video(packets[2])
+    newest, _, _ = feed.latest()
+    assert newest != first
+    assert feed.latest()[0] is newest
+
+
+def test_post_action_frame_wait_and_coordinate_mapping():
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1")
+    packets = _encoded_frames(1920, 1080)
+    feed._accept_video(packets[0])
+    feed._accept_video(packets[1])
+    with pytest.raises(RuntimeError, match="Read a live frame"):
+        feed.source_coordinates(640, 360)
+    feed.latest()
+    assert feed.source_coordinates(640, 360) == (960, 540)
+    after = time.monotonic()
+    with pytest.raises(RuntimeError, match="after the action"):
+        feed.latest(after=after)
+    producer = threading.Thread(target=lambda: (time.sleep(0.02), feed._accept_video(packets[2])))
+    producer.start()
+    try:
+        feed.wait_after(after)
+        assert feed.latest(after=after)[0]
+    finally:
+        producer.join()
+    with pytest.raises(RuntimeError, match="Timed out"):
+        feed.wait_after(time.monotonic(), timeout=0.02)
+
+
+def test_live_interaction_maps_coordinates_and_uses_feed(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI_BRIDGE_DESKTOP_ENABLED", "1")
+    monkeypatch.setenv("AI_BRIDGE_ALLOW_TIER3", "1")
+    monkeypatch.setenv("AI_BRIDGE_MCP_AUDIT_FILE", str(tmp_path / "audit.jsonl"))
+    feed = mcp_screen_feed.ScreenFeed("http://localhost:8000", "secret", "session_1", "device_1")
+    for packet in _encoded_frames(1920, 1080)[:2]:
+        feed._accept_video(packet)
+    feed.latest()
+    monkeypatch.setattr(server, "_MCP_SCREEN_FEED", feed)
+    monkeypatch.setattr(server, "_SCREEN_FEED_STDIO_ENABLED", True)
+    monkeypatch.setattr(server, "_resolve_target_device", lambda device: device)
+    moves = []
+    monkeypatch.setattr(server, "mouse_move", lambda **kw: moves.append(kw) or {"ok": True})
+
+    def wait_after(after):
+        assert moves
+        feed._captured_at = after + 0.001
+
+    monkeypatch.setattr(feed, "wait_after", wait_after)
+    monkeypatch.setattr(server, "capture_desktop_frame", lambda **kw: pytest.fail("Must use relay, not capture"))
+    result = server.interact_and_view_screen("move", x=640, y=360, live_feed=True, settle_ms=0)
+    assert moves == [{"x": 960, "y": 540, "device": "device_1"}]
+    assert result[0].type == "image"
+    assert json.loads(result[-1].text)["action_result"]["ok"] is True
+    with pytest.raises(ValueError, match="does not match"):
+        server.interact_and_view_screen("move", x=10, y=10, device="wrong_device", live_feed=True, settle_ms=0)
+    assert len(moves) == 1
+
+
+def test_live_interaction_denied_before_input(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI_BRIDGE_MCP_AUDIT_FILE", str(tmp_path / "audit.jsonl"))
+    monkeypatch.setenv("AI_BRIDGE_DESKTOP_ENABLED", "1")
+    monkeypatch.setenv("AI_BRIDGE_ALLOW_TIER3", "0")
+    monkeypatch.setattr(server, "_MCP_SCREEN_FEED", object())
+    monkeypatch.setattr(server, "_SCREEN_FEED_STDIO_ENABLED", True)
+    monkeypatch.setattr(server, "mouse_move", lambda **kw: pytest.fail("Input must not run"))
+    with pytest.raises(PermissionError, match="APPROVAL_REQUIRED"):
+        server.interact_and_view_screen("move", x=10, y=10, live_feed=True, settle_ms=0)
 
 
 def test_sequence_gap_discards_image_until_new_frame():

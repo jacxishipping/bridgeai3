@@ -2583,6 +2583,11 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnEditMcpConfigClick(object sender, RoutedEventArgs e)
+    {
+        new McpConfigEditorWindow(this).ShowDialog();
+    }
+
     private async void OnSaveSettingsClick(object sender, RoutedEventArgs e)
     {
         if (!TryNormalizeControlPlaneUrl(SetControlUrlBox.Text, out var normalizedControlUrl))

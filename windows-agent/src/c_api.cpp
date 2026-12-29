@@ -109,7 +109,8 @@ AIBRIDGE_API int aibridge_capture_frame(
     }
 
     aibridge::capture::CapturedFrame frame;
-    bool ok = g_capturer.CaptureNextFrame(frame, 35, out_bgra_buffer != nullptr);
+    // The stream loop owns pacing; a long idle-screen wait caps a 60 FPS stream.
+    bool ok = g_capturer.CaptureNextFrame(frame, 1, out_bgra_buffer != nullptr);
 
     if (out_metrics) {
         std::memset(out_metrics, 0, sizeof(AIBridgeCaptureMetrics));

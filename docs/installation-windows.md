@@ -64,6 +64,19 @@ Windows agent execution was verified end to end on 2026-10-25
 (Windows Server 2025: heartbeat, task dispatch, system-info and
 service-status tasks completing); see docs/implementation-status.md.
 
+## Edit Copilot MCP configuration in the Windows app
+
+Open **Settings > Advanced > Edit MCP Configuration** to edit
+`%USERPROFILE%\.copilot\mcp-config.json` locally. **Validate & Save** requires
+valid JSON with an `mcpServers` object and rejects duplicate property names.
+Other servers and custom fields remain exactly as supplied. If another program
+changes the file, reload before saving to avoid overwriting its edits.
+
+Changes can enable sensitive tool access; only grant permissions you intend.
+The editor does not automatically enable permissions or restart Copilot.
+Restart Copilot after saving. Keep credentials protected rather than pasting
+plaintext secrets into the configuration.
+
 ## Support report (`-Diagnose`)
 
 The Windows installers can print a machine-readable report of what this host looks

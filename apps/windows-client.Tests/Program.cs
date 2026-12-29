@@ -20,6 +20,7 @@ void Assert(bool condition, string message)
 
 async Task RunTest(string name, Func<Task> testFn)
 {
+    if (args.Length > 0 && !name.Contains(args[0], StringComparison.OrdinalIgnoreCase)) return;
     try
     {
         await testFn();
@@ -32,6 +33,71 @@ async Task RunTest(string name, Func<Task> testFn)
         failed++;
     }
 }
+
+await RunTest("McpConfigEditorService: validates JSON, preserves servers, and refuses concurrent edits", () =>
+{
+    var directory = Path.Combine(Path.GetTempPath(), $"aib-mcp-editor-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(directory);
+    try
+    {
+        var path = Path.Combine(directory, "mcp-config.json");
+        var editor = new McpConfigEditorService(path);
+        editor.Load();
+        const string initial = "{\"mcpServers\":{\"other\":{\"command\":\"keep\"}},\"custom\":true}";
+        editor.Save(initial);
+        Assert(File.ReadAllText(path) == initial, "Must preserve all supplied JSON fields");
+        foreach (var invalid in new[] { "{", "[]", "{\"mcpServers\":[]}", "{\"mcpServers\":{},\"mcpServers\":{}}" })
+        {
+            bool rejected = false;
+            try { editor.Save(invalid); }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { rejected = true; }
+            Assert(rejected, "Must reject invalid or ambiguous configuration");
+            Assert(File.ReadAllText(path) == initial, "Invalid save must leave the file unchanged");
+        }
+        const string external = "{\"mcpServers\":{\"external\":{\"command\":\"preserve\"}}}";
+        File.WriteAllText(path, external);
+        bool conflict = false;
+        try { editor.Save(initial); }
+        catch (InvalidOperationException) { conflict = true; }
+        Assert(conflict && File.ReadAllText(path) == external, "Must not overwrite external edits");
+        Assert(editor.Load() == external, "Reload must read external changes");
+        editor.Save(initial);
+        Assert(File.ReadAllText(path) == initial, "Must save successfully after reload");
+        Assert(Directory.GetFiles(directory, "*.tmp").Length == 0, "Must clean temporary files");
+    }
+    finally { Directory.Delete(directory, recursive: true); }
+    return Task.CompletedTask;
+});
+
+await RunTest("McpConfigEditorWindow: opens with the app's themed resources", () =>
+{
+    Exception? failure = null;
+    var thread = new Thread(() =>
+    {
+        try
+        {
+            var owner = new System.Windows.Window();
+            owner.Resources["BgCard"] = System.Windows.Media.Brushes.Black;
+            owner.Resources["TextPrimary"] = System.Windows.Media.Brushes.White;
+            owner.Resources["BtnStyle"] = new System.Windows.Style(typeof(System.Windows.Controls.Button));
+            owner.Resources["PrimaryBtnStyle"] = new System.Windows.Style(typeof(System.Windows.Controls.Button));
+            owner.Resources["FieldStyle"] = new System.Windows.Style(typeof(System.Windows.Controls.TextBox));
+            owner.ShowInTaskbar = false;
+            owner.Show();
+            owner.Hide();
+            var editor = new AIBridgeClient.McpConfigEditorWindow(owner);
+            Assert(editor.Content is System.Windows.Controls.DockPanel, "Expected a native editor layout");
+            editor.Close();
+            owner.Close();
+        }
+        catch (Exception ex) { failure = ex; }
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    if (failure is not null) throw failure;
+    return Task.CompletedTask;
+});
 
 // 1. DPAPI token sealing & legacy plaintext compatibility
 await RunTest("DpapiTokenStore: Seal -> Unseal round-trip", () =>
