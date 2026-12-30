@@ -6,7 +6,6 @@ import threading
 import time
 from typing import Any
 
-_EMERGENCY_REFRESH_AT = 0.0
 _EMERGENCY_REFRESH_LOCK = threading.Lock()
 
 
@@ -44,12 +43,12 @@ def sync_emergency_stop_to_app(conn: Any, app_state: Any) -> bool:
 
 def refresh_emergency_stop(conn: Any, app_state: Any, *, ttl_sec: float = 1.0) -> bool:
     """Re-read durable emergency stop so all uvicorn workers converge quickly."""
-    global _EMERGENCY_REFRESH_AT
     now = time.monotonic()
     with _EMERGENCY_REFRESH_LOCK:
-        if now - _EMERGENCY_REFRESH_AT >= ttl_sec:
+        last_refresh = float(getattr(app_state, "_emergency_stop_refresh_at", 0.0) or 0.0)
+        if now - last_refresh >= ttl_sec:
             sync_emergency_stop_to_app(conn, app_state)
-            _EMERGENCY_REFRESH_AT = now
+            app_state._emergency_stop_refresh_at = now
     return bool(app_state.emergency_stop)
 
 

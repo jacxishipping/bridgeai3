@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -141,7 +142,12 @@ class TaskRunner:
                 py_dir = str(_Path(sys.executable).parent)
                 raw_path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
                 full_path = f"{py_dir}{os.pathsep}{raw_path}"
-                clean_env = {"PATH": full_path, "HOME": run_cwd, "LANG": "C.UTF-8"}
+                clean_env = {
+                    "PATH": full_path,
+                    "HOME": run_cwd,
+                    "LANG": "C.UTF-8",
+                    "PYTHONUSERBASE": site.USER_BASE,
+                }
                 if os.name == "nt":
                     for k in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
                               "USERPROFILE", "LOCALAPPDATA", "APPDATA"):
