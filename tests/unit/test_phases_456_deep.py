@@ -38,7 +38,12 @@ def test_connectors_fail_without_api_key(monkeypatch):
         firecrawl.firecrawl_scrape({"url": "https://example.com"})
 
 
-def test_dispatch_registers_firecrawl_and_browserbase_tools():
+def test_dispatch_registers_firecrawl_and_browserbase_tools(tmp_path, monkeypatch):
+    from ai_bridge.config import get_settings
+
+    monkeypatch.setenv("AI_BRIDGE_WORKSPACE", str(tmp_path))
+    if hasattr(get_settings, "cache_clear"):
+        get_settings.cache_clear()
     with pytest.raises(firecrawl.FirecrawlError):
         dispatch.dispatch("firecrawl_search", {"query": "test"}, policy=_open_policy())
     with pytest.raises(browserbase.BrowserbaseError):

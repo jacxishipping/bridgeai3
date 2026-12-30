@@ -311,7 +311,8 @@ def run_ready_dag(
         approval_ready = [index for index in ready if requires_approval(index, steps[index]) and str(steps[index]["step_id"]) not in prepared]
         if approval_ready:
             if active:
-                done, _ = wait(set(active), timeout=0.1, return_when=FIRST_COMPLETED)
+                wait_policy = ALL_COMPLETED if stop_on_failure else FIRST_COMPLETED
+                done, _ = wait(set(active), timeout=0.1, return_when=wait_policy)
                 for future in done:
                     index, step_id, running_entry = active.pop(future)
                     complete_future(future, index, step_id, running_entry)
