@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agents" / "windows
 
 def _install_tkinter_stubs() -> None:
     tk = types.ModuleType("tkinter")
-    for child in ("filedialog", "messagebox", "ttk"):
+    for child in ("filedialog", "font", "messagebox", "ttk"):
         module = types.ModuleType(f"tkinter.{child}")
         setattr(tk, child, module)
         sys.modules.setdefault(f"tkinter.{child}", module)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import ALL_COMPLETED, FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any, Callable
 
 from .workflow_dag import topological_order
@@ -257,7 +257,8 @@ def run_ready_dag(
         failure_seen = any(failed(item) for item in result_by_step.values())
         if stop_on_failure and failure_seen and not stop_requested:
             if active:
-                done, _ = wait(set(active), timeout=0.1, return_when=FIRST_COMPLETED)
+                wait_policy = ALL_COMPLETED if stop_on_failure else FIRST_COMPLETED
+                done, _ = wait(set(active), timeout=0.1, return_when=wait_policy)
                 for future in done:
                     index, step_id, running_entry = active.pop(future)
                     complete_future(future, index, step_id, running_entry)

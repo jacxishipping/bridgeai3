@@ -3040,6 +3040,12 @@ class _BearerAuthMiddleware:
 
 
 def create_http_app():
+    session_manager = getattr(mcp, "_session_manager", None)
+    if session_manager is not None and getattr(session_manager, "_has_started", False):
+        # FastMCP reuses its manager across app construction, but MCP 1.30
+        # intentionally makes a manager single-use. Rebuild it for a second
+        # ASGI lifespan while the prior Starlette app retains its own manager.
+        mcp._session_manager = None
     return _BearerAuthMiddleware(mcp.streamable_http_app())
 
 
