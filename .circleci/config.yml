@@ -19,6 +19,9 @@ jobs:
           with:
             path-args: ".[dev,live-vision]"
       - run:
+          name: install test extras
+          command: python -m pip install -e ".[dev,live-vision]"
+      - run:
           name: lint
           command: ruff check .
       - run:
