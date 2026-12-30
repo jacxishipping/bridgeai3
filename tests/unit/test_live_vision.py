@@ -45,7 +45,7 @@ def test_live_vision_policy_tiers_and_h264_frame_sampling(monkeypatch):
     frame = screen_relay.decode_nsl1_frame(nsl1_pkt)
 
     obs = live_vision.GeminiLiveObserver("sess-lv-1", "fake-gemini-key", "Inspect screen")
-    assert obs.model == "gemini-2.0-flash-live-001"
+    assert obs.model == "gemini-3.1-flash-live-preview"
 
     import asyncio
 

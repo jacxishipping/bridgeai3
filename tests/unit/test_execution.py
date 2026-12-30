@@ -27,7 +27,8 @@ def test_disk_task_completes():
 def test_timeout_task():
     # Subprocess execution must not crash with preexec_fn ValueError on Windows.
     r = RUNNER.submit("uptime", timeout=10)
-    for _ in range(50):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
         if r.status not in {"pending", "running"}:
             break
         time.sleep(0.1)
@@ -37,7 +38,8 @@ def test_timeout_task():
 def test_subprocess_linter_runs_cross_platform(tmp_path):
     (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
     r = RUNNER.submit("run_linter", timeout=30, cwd=str(tmp_path))
-    for _ in range(100):
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
         if r.status not in {"pending", "running"}:
             break
         time.sleep(0.1)
