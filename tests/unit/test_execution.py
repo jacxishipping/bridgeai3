@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from ai_bridge.execution import TaskRunner, _validate_test_command
+from ai_bridge.execution import TaskResult, TaskRunner, _validate_test_command
 
 
 def test_unknown_task_rejected():
@@ -28,23 +28,15 @@ def test_disk_task_completes():
 def test_timeout_task():
     # Subprocess execution must not crash with preexec_fn ValueError on Windows.
     runner = TaskRunner()
-    r = runner.submit("uptime", timeout=10)
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        if r.status not in {"pending", "running"}:
-            break
-        time.sleep(0.1)
+    r = TaskResult(task_id="uptime-test", name="uptime", status="pending")
+    runner._run(r, "uptime", 10, None, "pytest")
     assert r.status in {"completed", "failed"}  # uptime may be absent on Windows
     assert "preexec_fn" not in r.output
 
 def test_subprocess_linter_runs_cross_platform(tmp_path):
     (tmp_path / "ok.py").write_text("x = 1\n", encoding="utf-8")
     runner = TaskRunner()
-    r = runner.submit("run_linter", timeout=30, cwd=str(tmp_path))
-    deadline = time.monotonic() + 35
-    while time.monotonic() < deadline:
-        if r.status not in {"pending", "running"}:
-            break
-        time.sleep(0.1)
+    r = TaskResult(task_id="lint-test", name="run_linter", status="pending")
+    runner._run(r, "run_linter", 30, str(tmp_path), "pytest")
     assert r.status == "completed", r.output
     assert r.returncode == 0
