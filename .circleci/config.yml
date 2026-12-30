@@ -1,0 +1,51 @@
+version: "2.1"
+
+functions:
+  setup-python: github.com/circleci-functions/setup-python@v0.5.0
+  setup-node: github.com/circleci-functions/setup-node@v0.7.0
+
+jobs:
+  python:
+    docker:
+      - image: cimg/base:current
+    resource_class: medium.gen2
+    parallelism: 2
+    steps:
+      - checkout
+      - setup-python:
+          with:
+            python-version-file: .python-version
+      - setup-python/install-packages:
+          with:
+            path-args: ".[dev,live-vision]"
+      - run:
+          name: lint
+          command: ruff check .
+      - run:
+          name: test
+          command: circleci testsuite run "python tests"
+
+  dashboard:
+    docker:
+      - image: cimg/base:current
+    resource_class: medium.gen2
+    steps:
+      - checkout
+      - setup-node:
+          with:
+            node-version: "22"
+      - setup-node/install-packages:
+          with:
+            app-dir: apps/dashboard
+      - run:
+          name: typecheck
+          command: npm --prefix apps/dashboard run typecheck
+      - run:
+          name: build
+          command: npm --prefix apps/dashboard run build
+
+workflows:
+  build-and-test:
+    jobs:
+      - python
+      - dashboard

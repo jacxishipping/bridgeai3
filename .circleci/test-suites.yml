@@ -1,0 +1,6 @@
+---
+name: python tests
+discover: find tests -type f \( -name 'test*.py' -o -name '*_test.py' \) -print
+run: python -m pytest --disable-pytest-warnings --no-header --quiet --tb=short --override-ini=junit_family=legacy --junit-xml="<< outputs.junit >>" << test.atoms >>
+options:
+  store-test-results: true
